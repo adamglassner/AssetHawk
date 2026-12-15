@@ -123,8 +123,9 @@ public static class SelfTest
         {
             var tricky = new Asset { FirstName = "Zoë", LastName = "O'Neil, Jr.", Email = "zoe@example.com", Type = AssetTypes.Laptop, Manufacturer = "Lenovo", Model = "ThinkPad \"X1\" Carbon", Serial = "PF-1", Ram = "32 GB", Cpu = "Intel Core Ultra 7", Graphics = "Intel Arc", Ssd = "1 TB", AssetTag = "=HYPERLINK(1)" };
             var list = AssetStore.Assets.Append(tricky).ToList();
-            string csv = CsvAssets.Export(list);
+            string csv = CsvAssets.Export(list, includeKeys: true);
             Expect(csv.Contains("'=HYPERLINK(1)"), "formula not guarded");
+            Expect(!CsvAssets.Export(list).Contains(list.First(a => a.RecoveryKey.Length > 0).RecoveryKey), "recovery keys exported without asking");
             var back = CsvAssets.Import(csv).Assets;
             Expect(back.Count == list.Count, $"{back.Count} rows back, expected {list.Count}");
             for (int i = 0; i < list.Count; i++)
@@ -132,7 +133,8 @@ public static class SelfTest
                 var a = list[i]; var b = back[i];
                 Expect(a.FirstName == b.FirstName && a.LastName == b.LastName && a.Email == b.Email && a.Type == b.Type && a.Manufacturer == b.Manufacturer
                        && a.Model == b.Model && a.Serial == b.Serial && a.Ram == b.Ram && a.Cpu == b.Cpu && a.Graphics == b.Graphics && a.Ssd == b.Ssd
-                       && a.AssetTag == b.AssetTag, $"row {i + 1} ({a.Title}) changed");
+                       && a.AssetTag == b.AssetTag && a.Status == b.Status && a.Encryption == b.Encryption && a.RecoveryKeyId == b.RecoveryKeyId
+                       && a.RecoveryKey == b.RecoveryKey, $"row {i + 1} ({a.Title}) changed");
             }
         });
 
@@ -149,6 +151,81 @@ public static class SelfTest
             Expect(a.IsLaptop && a.Ram == "16 GB" && a.Cpu == "i7" && a.Graphics == "Iris" && a.Ssd == "512 GB" && a.AssetTag == "AH-1", "laptop fields");
             Expect(r.Assets[1].Type == AssetTypes.Monitor && r.Assets[1].Model == "U27\nQE", "quoted field with a line break");
             Expect(r.UnknownColumns.Contains("Notes"), "unknown column not reported");
+        });
+
+        await Check("statuses", () =>
+        {
+            Expect(AssetStatuses.Canonical("in USE") == AssetStatuses.InUse, "in use");
+            Expect(AssetStatuses.Canonical("spare") == AssetStatuses.InStock, "spare");
+            Expect(AssetStatuses.Canonical("RMA") == AssetStatuses.InRepair, "rma");
+            Expect(AssetStatuses.Canonical("decommissioned") == AssetStatuses.Retired, "decommissioned");
+            Expect(AssetStatuses.Canonical("stolen") == AssetStatuses.Lost, "stolen");
+            Expect(AssetStatuses.Canonical("loaner") == "Loaner", "custom statuses match regardless of case");
+            Expect(AssetStatuses.Canonical("Awaiting pickup") == "Awaiting pickup", "unknown statuses are kept");
+            var a = new Asset { FirstName = "A", Model = "X" }; a.Normalize();
+            Expect(a.Status == AssetStatuses.InUse, "an assigned asset without a status should be in use");
+            var b = new Asset { Model = "X" }; b.Normalize();
+            Expect(b.Status == AssetStatuses.InStock, "an unassigned asset without a status should be in stock");
+            foreach (var st in AssetStatuses.All) Expect(AssetStatuses.Colors(st).Fg.StartsWith("Brush."), "colors for " + st);
+        });
+
+        await Check("custom statuses: add, rename, remove", () =>
+        {
+            Expect(AssetStore.AddStatus("In use") != null, "a built-in name was accepted");
+            Expect(AssetStore.AddStatus("  ") != null, "a blank name was accepted");
+            Expect(AssetStore.AddStatus("To be wiped") == null && AssetStatuses.All.Contains("To be wiped"), "not added");
+            var a = new Asset { Model = "Test", Serial = "SELFTEST-ST", Status = "to be WIPED" };
+            AssetStore.Save(a);
+            Expect(AssetStore.Find(a.Id)!.Status == "To be wiped", "status not matched to the custom one");
+            Expect(AssetStore.RenameStatus("To be wiped", "Wipe pending") == null && AssetStore.Find(a.Id)!.Status == "Wipe pending", "rename didn't follow through");
+            Expect(AssetStore.RenameStatus(AssetStatuses.Retired, "Gone") != null, "a built-in status was renamed");
+            AssetStore.RemoveStatus("Wipe pending", AssetStatuses.InStock);
+            Expect(!AssetStatuses.All.Contains("Wipe pending") && AssetStore.Find(a.Id)!.Status == AssetStatuses.InStock, "remove didn't move assets");
+            var b = new Asset { Model = "Test 2", Serial = "SELFTEST-ST2", Status = "Awaiting pickup" };
+            AssetStore.Save(b);
+            Expect(AssetStatuses.Custom.Contains("Awaiting pickup"), "a new status on an asset wasn't remembered");
+            AssetStore.RemoveStatus("Awaiting pickup", AssetStatuses.InStock);
+            AssetStore.Delete(a);
+            AssetStore.Delete(b);
+        });
+
+        await Check("recovery keys: format checks", () =>
+        {
+            var (bl, err) = Encryptions.Tidy(Encryptions.BitLocker, "512836 104566 633028 271909 490017 112475 638044 219802");
+            Expect(err == null && bl == "512836-104566-633028-271909-490017-112475-638044-219802", "BitLocker key not tidied: " + bl);
+            Expect(Encryptions.Tidy(Encryptions.BitLocker, "512836-104566-633028").Error != null, "short BitLocker key accepted");
+            Expect(Encryptions.Tidy(Encryptions.BitLocker, "ABCD-EFGH").Error != null, "letters in a BitLocker key accepted");
+            var (fv, fverr) = Encryptions.Tidy(Encryptions.FileVault, "hkq72mxpr9td4wlc8nbzf3jv");
+            Expect(fverr == null && fv == "HKQ7-2MXP-R9TD-4WLC-8NBZ-F3JV", "FileVault key not tidied: " + fv);
+            Expect(Encryptions.Tidy(Encryptions.FileVault, "institutional-key-123").Key == "institutional-key-123", "other FileVault keys should be kept");
+            Expect(Encryptions.Canonical("FileVault 2") == Encryptions.FileVault && Encryptions.Canonical("none") == "", "encryption names");
+            Expect(AssetEditor.Validate(new Asset { Type = AssetTypes.Laptop, Model = "X", RecoveryKey = "123" }) != null, "a key without an encryption type was accepted");
+            Expect(AssetEditor.Validate(new Asset { Type = AssetTypes.Laptop, Model = "X", Encryption = Encryptions.BitLocker, RecoveryKey = "123" }) != null, "a bad BitLocker key was accepted");
+        });
+
+        await Check("recovery keys are saved encrypted and only for laptops and desktops", () =>
+        {
+            string key = "512836-104566-633028-271909-490017-112475-638044-219802";
+            var a = new Asset { Type = AssetTypes.Laptop, Model = "X", Encryption = Encryptions.BitLocker, RecoveryKey = key, RecoveryKeyId = "7F3A2C91" };
+            string json = System.Text.Json.JsonSerializer.Serialize(a);
+            Expect(!json.Contains(key) && !json.Contains("512836"), "the key is in the saved JSON in plain text");
+            Expect(json.Contains("dpapi:"), "the key wasn't saved");
+            var back = System.Text.Json.JsonSerializer.Deserialize<Asset>(json)!;
+            Expect(back.RecoveryKey == key && !back.RecoveryKeyUnreadable, "the key didn't come back");
+            Expect(back.Clone().RecoveryKey == key, "copying an asset lost the key");
+
+            var foreign = System.Text.Json.JsonSerializer.Deserialize<Asset>(json.Replace(a.RecoveryKeyProtected, "dpapi:AAAA"))!;
+            Expect(foreign.RecoveryKeyUnreadable && foreign.HasRecoveryKey && foreign.RecoveryKey == "", "a key from another account should be unreadable");
+            foreign.Normalize();
+            Expect(System.Text.Json.JsonSerializer.Serialize(foreign).Contains("dpapi:AAAA"), "an unreadable key was dropped on save");
+
+            var desktop = new Asset { Type = AssetTypes.Desktop, Model = "X", Encryption = Encryptions.BitLocker, RecoveryKey = key };
+            desktop.Normalize();
+            Expect(desktop.RecoveryKey == key, "desktops should keep keys");
+            var phone = new Asset { Type = AssetTypes.Phone, Model = "X", Encryption = Encryptions.BitLocker, RecoveryKey = key, RecoveryKeyId = "1" };
+            phone.Normalize();
+            Expect(phone.RecoveryKey == "" && phone.Encryption == "" && phone.RecoveryKeyId == "", "a phone kept a recovery key");
+            Expect(AssetStore.Assets.Any(x => x.RecoveryKey.Length > 0), "sample keys missing");
         });
 
         await Check("import skips serials already saved", () =>
@@ -193,6 +270,25 @@ public static class SelfTest
             Expect(edit.LaptopSectionVisible, "laptop details hidden for a laptop");
             Expect(edit.Check() == null, "an unchanged laptop should save");
             edit.Close();
+
+            var fresh = new AssetEditor();
+            fresh.Show();
+            await Idle();
+            Expect(fresh.EncryptionSectionVisible, "encryption hidden for a laptop");
+            fresh.PickType(AssetTypes.Desktop);
+            await Idle();
+            Expect(fresh.EncryptionSectionVisible && !fresh.LaptopSectionVisible, "a desktop should show encryption but not laptop details");
+            fresh.PickType(AssetTypes.Monitor);
+            await Idle();
+            Expect(!fresh.EncryptionSectionVisible, "encryption shown for a monitor");
+            fresh.PickType(AssetTypes.Laptop);
+            fresh.PickEncryption(Encryptions.BitLocker);
+            fresh.TypeKey("12345");
+            fresh.TypeCustomStatus("Imaging");
+            Expect(fresh.Check() is string e1 && e1.Contains("48"), "a short BitLocker key should be refused");
+            fresh.TypeKey("512836104566633028271909490017112475638044219802");
+            Expect(fresh.Check() is string e2 && e2.Contains("manufacturer"), "expected the empty-asset message next");
+            fresh.Close();
         });
 
         foreach (var mode in new[] { AppTheme.Light, AppTheme.Dark })
@@ -212,13 +308,20 @@ public static class SelfTest
 
         await Check("assets page filters, sorting and search", async () =>
         {
-            foreach (var sort in new[] { "type", "person", "updated", "name" })
+            foreach (var sort in new[] { "type", "status", "person", "updated", "name" })
             {
                 App.Settings.SortBy = sort;
                 AssetsView.PresetFilter("all");
                 window.GoTo("assets", force: true);
                 await Idle();
             }
+            foreach (var st in new[] { AssetStatuses.InUse, AssetStatuses.Retired, "Loaner", "Nope" })
+            {
+                AssetsView.PresetFilter("all", status: st);
+                window.GoTo("assets", force: true);
+                await Idle();
+            }
+            App.Settings.SortBy = "status";
             foreach (var t in new[] { AssetTypes.Laptop, AssetTypes.Phone, "unassigned", "Nope" })
             {
                 AssetsView.PresetFilter(t);

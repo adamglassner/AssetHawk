@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 — December 2026
+
+- **Status** for every asset: In use, Deployed, In stock, On hold, In repair, Retired and Lost or stolen, plus your own statuses ("+ New status…" in the editor, or Settings → Statuses, where you can also rename and remove them). Custom statuses are saved with the asset list.
+- Status column, status filters and "Sort by status" on the Assets page, "Set status" in each asset's menu, and a "By status" card on Overview.
+- **Disk encryption** for laptops and desktops: BitLocker, FileVault or Other, the recovery key and BitLocker's key ID. Keys are saved encrypted for your Windows account (DPAPI), hidden until you click the eye, and can be copied. BitLocker keys are checked (48 digits) and FileVault personal recovery keys tidied.
+- CSV: new Status, Encryption and Recovery key ID columns; recovery keys are only exported when you tick "Include recovery keys". Import reads Status and BitLocker/FileVault key columns too.
+
 ## 1.0.0 — December 2026
 
 First release.

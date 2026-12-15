@@ -7,7 +7,7 @@ using AssetHawk.Services;
 
 namespace AssetHawk.Views;
 
-/// <summary>Add or edit an asset: who has it, what it is, and (for laptops) its specs and asset tag.</summary>
+/// <summary>Add or edit an asset: who has it, what it is, its status, (for laptops) specs and asset tag, and (laptops and desktops) its disk encryption key.</summary>
 public sealed class AssetEditor : DialogShell
 {
     private readonly Asset _asset;
@@ -19,6 +19,19 @@ public sealed class AssetEditor : DialogShell
     private readonly TextBox _otherType = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
     private readonly WrapPanel _types;
     private readonly StackPanel _laptop = new();
+
+    private const string CustomChip = "\u0001custom";
+    private readonly WrapPanel _statuses;
+    private readonly TextBox _customStatus = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0), MaxLength = 40 };
+
+    private readonly StackPanel _encryptionPanel = new();
+    private readonly WrapPanel _encryption;
+    private readonly PasswordBox _keyHidden = new();
+    private readonly TextBox _keyShown = new() { Visibility = Visibility.Collapsed, FontFamily = new System.Windows.Media.FontFamily("Consolas, Segoe UI") };
+    private readonly TextBox _keyId = new() { FontFamily = new System.Windows.Media.FontFamily("Consolas, Segoe UI") };
+    private readonly StackPanel _keyPanel = new();
+    private FrameworkElement? _keyIdField;
+    private bool _keyEdited, _syncingKey;
 
     /// <summary>The saved asset (a copy of the one passed in, with the changes).</summary>
     public Asset Result => _asset;
@@ -60,13 +73,77 @@ public sealed class AssetEditor : DialogShell
         Body.Children.Add(Pair(Field("Manufacturer", _manufacturer, hint: "Dell, Lenovo, HP, Apple…"), Field("Model", _model, hint: "Latitude 7440, ThinkPad T14…")));
         Body.Children.Add(Field("Serial", _serial, hint: "Dell calls it the service tag."));
 
+        // ----- Status -----
+        string status = _asset.Status.Length > 0 ? _asset.Status : AssetStatuses.InUse;
+        var statusOptions = AssetStatuses.All.Concat(AssetStore.Assets.Select(a => a.Status)).Append(status)
+            .Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Select(x => (x, x)).ToList();
+        statusOptions.Add((CustomChip, "+ New status…"));
+        _statuses = new WrapPanel();
+        SetChips(_statuses, statusOptions, status);
+        foreach (var r in _statuses.Children.OfType<RadioButton>()) r.Checked += (_, _) => StatusChanged();
+        SetName(_customStatus, "New status name");
+        var statusPanel = new StackPanel();
+        statusPanel.Children.Add(_statuses);
+        statusPanel.Children.Add(_customStatus);
+        Body.Children.Add(Field("Status", statusPanel, hint: "Add your own statuses here or in Settings."));
+
         // ----- Laptop details -----
         _laptop.Children.Add(SectionBlock(Ic.Laptop, "Laptop details", null));
         _laptop.Children.Add(Pair(Field("RAM", _ram, hint: "16 GB"), Field("CPU", _cpu, hint: "Intel Core i7-1365U")));
         _laptop.Children.Add(Pair(Field("Graphics", _graphics, hint: "Intel Iris Xe, NVIDIA RTX 4060…"), Field("SSD", _ssd, hint: "512 GB")));
         _laptop.Children.Add(Field("Asset tag", _tag, hint: "The number on your company's asset sticker."));
         Body.Children.Add(_laptop);
+
+        // ----- Disk encryption (laptops and desktops) -----
+        _encryptionPanel.Children.Add(SectionBlock(Ic.ShieldLock, "Disk encryption", "Recovery keys are saved encrypted for your Windows account and hidden until you click the eye."));
+        string enc = Encryptions.Canonical(_asset.Encryption);
+        _encryption = new WrapPanel();
+        SetChips(_encryption, new[] { ("", "Not set") }.Concat(Encryptions.All.Select(e => (e, e))), enc);
+        foreach (var r in _encryption.Children.OfType<RadioButton>()) r.Checked += (_, _) => EncryptionChanged();
+        _encryptionPanel.Children.Add(Field("Encryption", _encryption));
+
+        _keyHidden.Password = _asset.RecoveryKey;
+        _keyShown.Text = _asset.RecoveryKey;
+        SetName(_keyShown, "Recovery key");
+        System.Windows.Automation.AutomationProperties.SetName(_keyHidden, "Recovery key");
+        SetName(_keyId, "Recovery key ID");
+        _keyHidden.PasswordChanged += (_, _) => { if (_syncingKey) return; _keyEdited = true; _syncingKey = true; _keyShown.Text = _keyHidden.Password; _syncingKey = false; };
+        _keyShown.TextChanged += (_, _) => { if (_syncingKey) return; _keyEdited = true; _syncingKey = true; _keyHidden.Password = _keyShown.Text; _syncingKey = false; };
+        var keyBox = new Grid();
+        keyBox.ColumnDefinitions.Add(new ColumnDefinition());
+        keyBox.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        keyBox.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        keyBox.Children.Add(_keyHidden.At(0));
+        keyBox.Children.Add(_keyShown.At(0));
+        var eye = SmallButton(Ic.Eye, "Show the key");
+        eye.Click += (_, _) =>
+        {
+            bool show = _keyShown.Visibility != Visibility.Visible;
+            _keyShown.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            _keyHidden.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+            ((TextBlock)eye.Content).Text = show ? Ic.EyeOff : Ic.Eye;
+            eye.ToolTip = show ? "Hide the key" : "Show the key";
+        };
+        var copy = SmallButton(Ic.Copy, "Copy the key");
+        copy.Click += (_, _) =>
+        {
+            if (_keyHidden.Password.Length > 0 && Ui.Copy(_keyHidden.Password)) Toaster.Show("Recovery key copied. Paste it, then copy something else so it doesn't stay on the clipboard.");
+        };
+        keyBox.Children.Add(eye.At(1));
+        keyBox.Children.Add(copy.At(2));
+        string keyHint = _asset.RecoveryKeyUnreadable
+            ? "A key is saved, but it was saved by another Windows account or PC, so it can't be shown here. Type a new key to replace it, or leave this empty to keep it."
+            : "";
+        _keyPanel.Children.Add(Field("Recovery key", keyBox, hint: keyHint.Length > 0 ? keyHint : null));
+        _keyId.Text = _asset.RecoveryKeyId;
+        _keyIdField = Field("Recovery key ID", _keyId, hint: "BitLocker shows this on the recovery screen (the first 8 characters are enough).");
+        _keyPanel.Children.Add(_keyIdField);
+        _encryptionPanel.Children.Add(_keyPanel);
+        Body.Children.Add(_encryptionPanel);
+
         TypeChanged();
+        StatusChanged();
+        EncryptionChanged();
 
         Loaded += (_, _) => { if (_isNew && asCopy) _serial.Focus(); else _first.Focus(); };
     }
@@ -82,6 +159,24 @@ public sealed class AssetEditor : DialogShell
 
     internal string? Check() => TrySave();
 
+    internal void PickStatus(string status)
+    {
+        foreach (var r in _statuses.Children.OfType<RadioButton>())
+            if ((r.Tag as string) == status) r.IsChecked = true;
+    }
+
+    internal void TypeCustomStatus(string name) { PickStatus(CustomChip); _customStatus.Text = name; }
+
+    internal void PickEncryption(string encryption)
+    {
+        foreach (var r in _encryption.Children.OfType<RadioButton>())
+            if ((r.Tag as string) == encryption) r.IsChecked = true;
+    }
+
+    internal void TypeKey(string key) => _keyHidden.Password = key;
+
+    internal bool EncryptionSectionVisible => _encryptionPanel.Visibility == Visibility.Visible;
+
     private static void SetName(TextBox box, string name) => System.Windows.Automation.AutomationProperties.SetName(box, name);
 
     private string CurrentType()
@@ -96,7 +191,39 @@ public sealed class AssetEditor : DialogShell
         string picked = Selected(_types) ?? AssetTypes.Other;
         _otherType.Visibility = picked == AssetTypes.Other ? Visibility.Visible : Visibility.Collapsed;
         _laptop.Visibility = AssetTypes.IsLaptop(CurrentType()) ? Visibility.Visible : Visibility.Collapsed;
+        _encryptionPanel.Visibility = AssetTypes.HasEncryption(CurrentType()) ? Visibility.Visible : Visibility.Collapsed;
         HeaderGlyph = AssetTypes.Glyph(CurrentType());
+    }
+
+    private Button SmallButton(string glyph, string tip)
+    {
+        var b = new Button { Style = Ui.S("BaseButton"), Padding = new Thickness(8), MinHeight = 34, MinWidth = 34, Margin = new Thickness(6, 0, 0, 0), ToolTip = tip, Content = Ui.Icon(glyph, 14) };
+        b.SetResourceReference(ForegroundProperty, "Brush.TextMuted");
+        System.Windows.Automation.AutomationProperties.SetName(b, tip);
+        return b;
+    }
+
+    private string CurrentStatus()
+    {
+        string picked = Selected(_statuses) ?? AssetStatuses.InUse;
+        return picked == CustomChip ? _customStatus.Text.Trim() : picked;
+    }
+
+    private void StatusChanged()
+    {
+        bool custom = Selected(_statuses) == CustomChip;
+        _customStatus.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+        if (custom && IsLoaded) _customStatus.Focus();
+    }
+
+    private string CurrentEncryption() => Selected(_encryption) ?? "";
+
+    private void EncryptionChanged()
+    {
+        string e = CurrentEncryption();
+        bool unreadable = _asset.RecoveryKeyUnreadable && !_keyEdited;
+        _keyPanel.Visibility = e.Length > 0 || _keyHidden.Password.Length > 0 || unreadable ? Visibility.Visible : Visibility.Collapsed;
+        if (_keyIdField != null) _keyIdField.Visibility = e == Encryptions.FileVault ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void Section(string glyph, string title, string? note) => Body.Children.Add(SectionBlock(glyph, title, note));
@@ -147,6 +274,10 @@ public sealed class AssetEditor : DialogShell
     {
         if (a.Email.Length > 0 && !EmailPattern.IsMatch(a.Email)) return "That email address doesn't look right.";
         if (a.LastName.Length > 0 && a.FirstName.Length == 0) return "Add a first name too, or leave both names blank.";
+        if (a.CanHaveEncryption && a.Encryption.Length == 0 && a.RecoveryKey.Length > 0)
+            return "Pick BitLocker, FileVault or Other for the recovery key.";
+        if (a.CanHaveEncryption && a.RecoveryKey.Length > 0 && Encryptions.Tidy(a.Encryption, a.RecoveryKey).Error is string keyError)
+            return keyError;
         if (a.Manufacturer.Length == 0 && a.Model.Length == 0 && a.Serial.Length == 0)
             return "Fill in at least the manufacturer, model or serial, so you can tell this asset apart.";
         if (AssetStore.SerialInUse(a.Serial, a.Id) is { } dupe)
@@ -163,8 +294,22 @@ public sealed class AssetEditor : DialogShell
         a.Type = CurrentType();
         a.Manufacturer = _manufacturer.Text; a.Model = _model.Text; a.Serial = _serial.Text;
         a.Ram = _ram.Text; a.Cpu = _cpu.Text; a.Graphics = _graphics.Text; a.Ssd = _ssd.Text; a.AssetTag = _tag.Text;
+        string status = CurrentStatus();
+        if (status.Length == 0) return "Type a name for the new status.";
+        if (status.Length > 40) return "Keep status names under 40 characters.";
+        a.Status = status;
+        a.Encryption = CurrentEncryption();
+        a.RecoveryKeyId = _keyId.Text;
+        // An unreadable key (saved by another account) is kept unless a new one is typed.
+        if (_keyEdited || !a.RecoveryKeyUnreadable) a.RecoveryKey = _keyHidden.Password;
         a.Normalize();
-        return Validate(a);
+        if (Validate(a) is string error) return error;
+        if (a.RecoveryKey.Length > 0 && !a.RecoveryKeyUnreadable)
+        {
+            var (tidy, _) = Encryptions.Tidy(a.Encryption, a.RecoveryKey);
+            if (tidy != a.RecoveryKey) a.RecoveryKey = tidy;
+        }
+        return null;
     }
 
     // ----- Entry points used around the app -----

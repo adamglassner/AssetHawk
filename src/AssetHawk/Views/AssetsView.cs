@@ -12,10 +12,12 @@ public sealed class AssetsView : UserControl
     // Kept between visits to the page.
     private static string _query = "";
     private static string _type = "all";
+    private static string _status = "all";
 
     private readonly StackPanel _rows = new();
     private readonly TextBlock _subtitle;
     private readonly ContentControl _filters = new() { Focusable = false };
+    private readonly ContentControl _statusFilters = new() { Focusable = false };
     private readonly TextBlock _shown = Ui.Text("", muted: true, size: 12.5);
     private readonly TextBox _search;
 
@@ -31,7 +33,7 @@ public sealed class AssetsView : UserControl
 
         // Search + sort
         var tools = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-        var sort = Ui.ChipRow([("name", "Name"), ("type", "Type"), ("person", "Person"), ("updated", "Recently updated")], App.Settings.SortBy, v =>
+        var sort = Ui.ChipRow([("name", "Name"), ("type", "Type"), ("status", "Status"), ("person", "Person"), ("updated", "Recently updated")], App.Settings.SortBy, v =>
         {
             App.Settings.SortBy = v;
             App.Settings.Save();
@@ -47,6 +49,7 @@ public sealed class AssetsView : UserControl
         tools.Children.Add(Ui.SearchBox("Search name, email, model, serial, tag…", _query, q => { _query = q; Fill(); }, out _search, 420).Also(g => g.HorizontalAlignment = HorizontalAlignment.Left));
         root.Children.Add(tools);
         root.Children.Add(_filters);
+        root.Children.Add(_statusFilters);
 
         // Table
         var table = new StackPanel();
@@ -72,10 +75,11 @@ public sealed class AssetsView : UserControl
     }
 
     /// <summary>Shows only one type (from the Overview page).</summary>
-    public static void PresetFilter(string type, string query = "")
+    public static void PresetFilter(string type, string query = "", string status = "all")
     {
         _type = type;
         _query = query;
+        _status = status;
     }
 
     private static Grid Columns()
@@ -83,18 +87,25 @@ public sealed class AssetsView : UserControl
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.2, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.8, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
         return g;
+    }
+
+    public static Border StatusBadge(string status)
+    {
+        var (fg, bg) = AssetStatuses.Colors(status);
+        return Ui.Badge(status, fg, bg);
     }
 
     private static Grid HeaderRow()
     {
         var g = Columns();
         g.Margin = new Thickness(10, 6, 10, 8);
-        string[] titles = ["", "ASSET", "ASSIGNED TO", "SERIAL", "ASSET TAG"];
+        string[] titles = ["", "ASSET", "ASSIGNED TO", "STATUS", "SERIAL", "ASSET TAG"];
         for (int i = 1; i < titles.Length; i++)
             g.Children.Add(new TextBlock { Text = titles[i], Style = Ui.S("SectionLabel"), Margin = new Thickness(0) }.At(i));
         return g;
@@ -105,8 +116,15 @@ public sealed class AssetsView : UserControl
         "type" => list.OrderBy(a => Array.IndexOf(AssetTypes.All, a.Type) is int i && i >= 0 ? i : 99).ThenBy(a => a.Title, StringComparer.CurrentCultureIgnoreCase),
         "person" => list.OrderBy(a => a.IsAssigned ? 0 : 1).ThenBy(a => a.LastName, StringComparer.CurrentCultureIgnoreCase).ThenBy(a => a.FirstName, StringComparer.CurrentCultureIgnoreCase).ThenBy(a => a.Title),
         "updated" => list.OrderByDescending(a => a.Updated),
+        "status" => list.OrderBy(a => StatusOrder(a.Status)).ThenBy(a => a.Title, StringComparer.CurrentCultureIgnoreCase),
         _ => list.OrderBy(a => a.Title, StringComparer.CurrentCultureIgnoreCase).ThenBy(a => a.Serial),
     };
+
+    private static int StatusOrder(string status)
+    {
+        int i = AssetStatuses.All.ToList().FindIndex(x => x.Equals(status, StringComparison.OrdinalIgnoreCase));
+        return i < 0 ? 999 : i;
+    }
 
     private void Fill()
     {
@@ -127,7 +145,14 @@ public sealed class AssetsView : UserControl
         if (unassigned > 0) options.Add(("unassigned", $"Unassigned  {unassigned}"));
         _filters.Content = options.Count > 2 ? Ui.ChipRow(options, _type, v => { _type = v; Fill(); }).Also(w => w.Margin = new Thickness(0, 0, 0, 8)) : null;
 
-        bool Keep(Asset a) => _type switch
+        // Status chips: All plus every status in use
+        var statuses = all.Select(a => a.Status).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(StatusOrder).ToList();
+        if (_status != "all" && !statuses.Contains(_status, StringComparer.OrdinalIgnoreCase)) _status = "all";
+        var statusOptions = new List<(string, string)> { ("all", "Any status") };
+        statusOptions.AddRange(statuses.Select(st => (st, $"{st}  {all.Count(a => a.Status.Equals(st, StringComparison.OrdinalIgnoreCase))}")));
+        _statusFilters.Content = statuses.Count > 1 ? Ui.ChipRow(statusOptions, _status, v => { _status = v; Fill(); }).Also(w => w.Margin = new Thickness(0, 0, 0, 8)) : null;
+
+        bool Keep(Asset a) => (_status == "all" || a.Status.Equals(_status, StringComparison.OrdinalIgnoreCase)) && _type switch
         {
             "all" => true,
             "unassigned" => !a.IsAssigned,
@@ -177,6 +202,7 @@ public sealed class AssetsView : UserControl
             var specs = new[] { a.Cpu, a.Ram, a.Ssd }.Where(s => s.Length > 0).ToList();
             if (specs.Count > 0) detail += " · " + string.Join(" · ", specs);
         }
+        if (a.Encryption.Length > 0) detail += " · " + a.Encryption + (a.HasRecoveryKey ? " key saved" : "");
         what.Children.Add(Ui.Text(detail, muted: true, size: 12).Also(t => t.Margin = new Thickness(0, 2, 0, 0)));
         g.Children.Add(what.At(1));
 
@@ -189,15 +215,16 @@ public sealed class AssetsView : UserControl
         else who.Children.Add(Ui.Badge("Unassigned", "Brush.Warn", "Brush.WarnSoft"));
         g.Children.Add(who.At(2));
 
-        g.Children.Add(Ui.Text(a.Serial.Length > 0 ? a.Serial : "—", muted: a.Serial.Length == 0).Also(t => { t.FontFamily = new System.Windows.Media.FontFamily("Consolas, Segoe UI"); t.Margin = new Thickness(0, 0, 12, 0); }).At(3));
-        g.Children.Add((a.AssetTag.Length > 0 ? (UIElement)Ui.Chip(a.AssetTag, Ic.Tag) : Ui.Text(a.IsLaptop ? "—" : "", muted: true)).At(4));
+        g.Children.Add(StatusBadge(a.Status).Also(b => b.Margin = new Thickness(0, 0, 12, 0)).At(3));
+        g.Children.Add(Ui.Text(a.Serial.Length > 0 ? a.Serial : "—", muted: a.Serial.Length == 0).Also(t => { t.FontFamily = new System.Windows.Media.FontFamily("Consolas, Segoe UI"); t.Margin = new Thickness(0, 0, 12, 0); }).At(4));
+        g.Children.Add((a.AssetTag.Length > 0 ? (UIElement)Ui.Chip(a.AssetTag, Ic.Tag) : Ui.Text(a.IsLaptop ? "—" : "", muted: true)).At(5));
 
         var more = new Button { Style = Ui.S("BaseButton"), Padding = new Thickness(6), MinHeight = 30, MinWidth = 30, Content = Ui.Icon(Ic.More, 14), ToolTip = "More", HorizontalAlignment = HorizontalAlignment.Right };
         more.SetResourceReference(Control.ForegroundProperty, "Brush.TextMuted");
         System.Windows.Automation.AutomationProperties.SetName(more, "More actions for " + a.Title);
         var menu = Menu(a);
         more.Click += (_, e) => { menu.PlacementTarget = more; menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; menu.IsOpen = true; e.Handled = true; };
-        g.Children.Add(more.At(5));
+        g.Children.Add(more.At(6));
 
         var row = new Button { Style = Ui.S("RowButton"), Content = g, Padding = new Thickness(10, 9, 10, 9), ContextMenu = Menu(a), ToolTip = "Click to edit" };
         System.Windows.Automation.AutomationProperties.SetName(row, $"{a.Title}, {a.AssignedTo}");
@@ -220,13 +247,35 @@ public sealed class AssetsView : UserControl
         }
         Add(Ic.Pencil, "Edit…", () => AssetEditor.Edit(a));
         Add(Ic.Copy, "Duplicate…", () => AssetEditor.Duplicate(a));
+        var statusMenu = new MenuItem { Header = Ui.MenuHeader(Ic.Flag, "Set status") };
+        foreach (var st in AssetStatuses.All)
+        {
+            var item = new MenuItem { Header = st, IsCheckable = true, IsChecked = st.Equals(a.Status, StringComparison.OrdinalIgnoreCase) };
+            string chosen = st;
+            item.Click += (_, _) => SetStatus(a, chosen);
+            statusMenu.Items.Add(item);
+        }
+        menu.Items.Add(statusMenu);
         menu.Items.Add(new Separator());
         Add(Ic.Copy, "Copy serial", () => { if (Ui.Copy(a.Serial)) Toaster.Show($"Copied {a.Serial}."); }, a.Serial.Length > 0);
+        Add(Ic.Key, "Copy recovery key", () =>
+        {
+            if (Ui.Copy(a.RecoveryKey)) Toaster.Show("Recovery key copied. Paste it, then copy something else so it doesn't stay on the clipboard.");
+        }, a.RecoveryKey.Length > 0);
         Add(Ic.Mail, "Copy email", () => { if (Ui.Copy(a.Email)) Toaster.Show($"Copied {a.Email}."); }, a.Email.Length > 0);
         Add(Ic.Mail, "Email " + (a.FirstName.Length > 0 ? a.FirstName : "this person"), () => Open("mailto:" + a.Email), a.Email.Length > 0);
         menu.Items.Add(new Separator());
         Add(Ic.Delete, "Delete…", () => AssetEditor.Delete(a));
         return menu;
+    }
+
+    private static void SetStatus(Asset a, string status)
+    {
+        if (a.Status.Equals(status, StringComparison.OrdinalIgnoreCase)) return;
+        var copy = a.Clone();
+        copy.Status = status;
+        AssetStore.Save(copy);
+        Toaster.Show($"{a.Title} is now {status.ToLowerInvariant()}.");
     }
 
     private static void Open(string target)

@@ -9,7 +9,9 @@ A lightweight asset manager for Windows 10/11 from **Bytehawk Studio**, in the H
 - **Assets**: every device in one list, with search (name, email, model, serial, tag, specs), filters by type, "Unassigned", and sorting by name, type, person or last change. Click a row to edit it; the ⋯ menu duplicates an asset, copies its serial or email, or deletes it.
 - **Fields for every asset**: first and last name, email, type of asset, manufacturer, model and serial.
 - **Laptop details**: when the type is **Laptop**, the editor also asks for RAM, CPU, graphics, SSD and asset tag. Other types don't keep these fields.
-- **Checks**: no duplicate serial numbers or asset tags, and email addresses are checked.
+- **Status**: In use, Deployed, In stock, On hold, In repair, Retired, Lost or stolen, or your own statuses (add, rename and remove them in Settings).
+- **Disk encryption** (laptops and desktops): BitLocker or FileVault, with the recovery key and key ID. Keys are saved encrypted for your Windows account (DPAPI), so a copy of `assets.json` doesn't reveal them; only the same Windows account on the same PC can read them. Exporting keys to CSV is opt-in.
+- **Checks**: no duplicate serial numbers or asset tags, and email addresses and BitLocker recovery keys are checked.
 - **People**: one card per person (grouped by email) showing everything they have, plus a card for spare and unassigned equipment. The + on a card adds another asset for that person.
 - **Overview**: totals, a breakdown by type, and recently changed assets.
 - **Import & export**: CSV in and out (Excel, Google Sheets, GridHawk). Import matches columns by name, so most exports work as they are ("Serial number", "S/N", "Service tag", "Memory", "Processor", a single "Name" column…), and skips serial numbers that are already in AssetHawk. Drag a CSV onto the window to import it.

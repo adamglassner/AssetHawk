@@ -7,24 +7,28 @@ namespace AssetHawk.Services;
 /// <summary>CSV import and export (opens in Excel, Google Sheets, GridHawk…).</summary>
 public static class CsvAssets
 {
-    /// <summary>The columns AssetHawk writes, in order.</summary>
+    /// <summary>The columns AssetHawk writes, in order (the recovery key column only when asked for).</summary>
     public static readonly string[] Columns =
-        ["First name", "Last name", "Email", "Type", "Manufacturer", "Model", "Serial", "RAM", "CPU", "Graphics", "SSD", "Asset tag"];
+        ["First name", "Last name", "Email", "Type", "Status", "Manufacturer", "Model", "Serial", "RAM", "CPU", "Graphics", "SSD", "Asset tag", "Encryption", "Recovery key ID"];
 
-    public static string Export(IEnumerable<Asset> assets)
+    public const string KeyColumn = "Recovery key";
+
+    public static string Export(IEnumerable<Asset> assets, bool includeKeys = false)
     {
         var sb = new StringBuilder();
-        sb.AppendLine(string.Join(",", Columns.Select(Quote)));
+        var cols = includeKeys ? Columns.Append(KeyColumn) : Columns;
+        sb.AppendLine(string.Join(",", cols.Select(Quote)));
         foreach (var a in assets)
         {
-            string[] row = [a.FirstName, a.LastName, a.Email, a.Type, a.Manufacturer, a.Model, a.Serial, a.Ram, a.Cpu, a.Graphics, a.Ssd, a.AssetTag];
+            var row = new List<string> { a.FirstName, a.LastName, a.Email, a.Type, a.Status, a.Manufacturer, a.Model, a.Serial, a.Ram, a.Cpu, a.Graphics, a.Ssd, a.AssetTag, a.Encryption, a.RecoveryKeyId };
+            if (includeKeys) row.Add(a.RecoveryKey);
             sb.AppendLine(string.Join(",", row.Select(Quote)));
         }
         return sb.ToString();
     }
 
-    public static void ExportFile(string path, IEnumerable<Asset> assets) =>
-        File.WriteAllText(path, Export(assets), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)); // BOM so Excel reads accents
+    public static void ExportFile(string path, IEnumerable<Asset> assets, bool includeKeys = false) =>
+        File.WriteAllText(path, Export(assets, includeKeys), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true)); // BOM so Excel reads accents
 
     private static string Quote(string value)
     {
@@ -86,11 +90,19 @@ public static class CsvAssets
                     case "graphics": a.Graphics = v; break;
                     case "ssd": a.Ssd = v; break;
                     case "tag": a.AssetTag = v; break;
+                    case "status": a.Status = v; break;
+                    case "encryption": a.Encryption = Encryptions.Canonical(v); break;
+                    case "keyid": a.RecoveryKeyId = v; break;
+                    case "key": a.RecoveryKey = v; break;
                 }
             }
+            // A key without an encryption type: BitLocker keys are all digits, otherwise FileVault for Macs.
+            if (a.RecoveryKey.Length > 0 && a.Encryption.Length == 0)
+                a.Encryption = a.RecoveryKey.Any(char.IsLetter) ? (a.Manufacturer.Contains("Apple", StringComparison.OrdinalIgnoreCase) ? Encryptions.FileVault : Encryptions.Other) : Encryptions.BitLocker;
+            if (a.RecoveryKey.Length > 0 && Encryptions.Tidy(a.Encryption, a.RecoveryKey) is (var tidy, null)) a.RecoveryKey = tidy;
             // A row with laptop details but no type is a laptop.
             if (a.Type.Length == 0)
-                a.Type = (a.Ram + a.Cpu + a.Graphics + a.Ssd + a.AssetTag).Length > 0 ? AssetTypes.Laptop : AssetTypes.Other;
+                a.Type = (a.Ram + a.Cpu + a.Graphics + a.Ssd + a.AssetTag + a.RecoveryKey).Length > 0 ? AssetTypes.Laptop : AssetTypes.Other;
             a.Normalize();
             result.Add(a);
         }
@@ -115,6 +127,10 @@ public static class CsvAssets
             "graphics" or "gpu" or "videocard" or "graphicscard" => "graphics",
             "ssd" or "storage" or "disk" or "drive" or "harddrive" or "ssdsize" => "ssd",
             "assettag" or "tag" or "assetnumber" or "assetno" or "assetid" => "tag",
+            "status" or "state" or "condition" or "lifecycle" or "assetstatus" => "status",
+            "encryption" or "diskencryption" or "encryptiontype" => "encryption",
+            "recoverykeyid" or "keyid" or "bitlockerkeyid" or "keyprotectorid" or "recoverypasswordid" => "keyid",
+            "recoverykey" or "bitlockerkey" or "bitlockerrecoverykey" or "filevaultkey" or "filevaultrecoverykey" or "recoverypassword" or "personalrecoverykey" => "key",
             _ => null,
         };
     }

@@ -98,7 +98,7 @@ public sealed class PeopleView : UserControl
             if (a.AssetTag.Length > 0) row.Children.Add(Ui.Chip(a.AssetTag, Ic.Tag).Also(c => { c.Margin = new Thickness(8, 0, 0, 0); DockPanel.SetDock(c, Dock.Right); }));
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(Ui.Text(a.Title, size: 13));
-            text.Children.Add(Ui.Text(a.Type + (a.Serial.Length > 0 ? " · " + a.Serial : ""), muted: true, size: 11.5));
+            text.Children.Add(Ui.Text(a.Type + " · " + a.Status + (a.Serial.Length > 0 ? " · " + a.Serial : ""), muted: true, size: 11.5));
             row.Children.Add(text);
             b.Content = row;
             panel.Children.Add(b);

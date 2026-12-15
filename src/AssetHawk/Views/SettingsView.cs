@@ -21,6 +21,9 @@ public sealed class SettingsView : UserControl
         look.Children.Add(Ui.ChipRow([(AppTheme.System, "Match Windows"), (AppTheme.Light, "Light"), (AppTheme.Dark, "Dark")], App.Settings.Theme, App.SetThemePreference));
         root.Children.Add(Ui.Card(look).Also(c => c.Margin = new Thickness(0, 0, 0, 16)));
 
+        // ----- Statuses -----
+        root.Children.Add(Ui.Card(StatusesCard()).Also(c => c.Margin = new Thickness(0, 0, 0, 16)));
+
         // ----- Data -----
         var data = new StackPanel();
         data.Children.Add(Ui.CardHeader(Ic.Database, "Your asset list"));
@@ -92,5 +95,73 @@ public sealed class SettingsView : UserControl
         root.Children.Add(Ui.Card(about));
 
         Content = root;
+    }
+
+    private static void Reopen() => MainWindow.Instance?.GoTo("settings", force: true);
+
+    private static StackPanel StatusesCard()
+    {
+        var panel = new StackPanel();
+        panel.Children.Add(Ui.CardHeader(Ic.Flag, "Statuses"));
+        panel.Children.Add(Ui.Wrap("Every asset has a status. These come with AssetHawk:", muted: true));
+        var builtIn = new WrapPanel { Margin = new Thickness(0, 10, 0, 6) };
+        foreach (var st in AssetStatuses.BuiltIn)
+        {
+            var (fg, bg) = AssetStatuses.Colors(st);
+            builtIn.Children.Add(Ui.Badge(st, fg, bg).Also(b => b.Margin = new Thickness(0, 0, 8, 8)));
+        }
+        panel.Children.Add(builtIn);
+
+        panel.Children.Add(Ui.Wrap(AssetStatuses.Custom.Count == 0 ? "Your own statuses (none yet):" : "Your own statuses:", muted: true));
+        var custom = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        foreach (var st in AssetStatuses.Custom.ToList())
+        {
+            int count = AssetStore.CountWithStatus(st);
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            var rename = Ui.MakeButton(Ic.Pencil, "Rename", false, () =>
+            {
+                string old = st;
+                if (new TextPromptDialog("Rename status", "Status name", old, "Rename", name => AssetStore.RenameStatus(old, name)).ShowDialog() == true) Reopen();
+            });
+            var remove = Ui.MakeButton(Ic.Delete, "Remove", false, () =>
+            {
+                string msg = count == 0
+                    ? $"\u201C{st}\u201D will be removed from your statuses."
+                    : $"{count} {(count == 1 ? "asset has" : "assets have")} the status \u201C{st}\u201D. {(count == 1 ? "It" : "They")} will be set to {AssetStatuses.InStock.ToLowerInvariant()}.";
+                if (!Prompts.Confirm("Remove status?", msg, "Remove")) return;
+                AssetStore.RemoveStatus(st, AssetStatuses.InStock);
+                Reopen();
+            }).Also(b => b.Margin = new Thickness(8, 0, 0, 0));
+            buttons.Children.Add(rename);
+            buttons.Children.Add(remove);
+            DockPanel.SetDock(buttons, Dock.Right);
+            row.Children.Add(buttons);
+            row.Children.Add(Ui.Badge(st, "Brush.Code", "Brush.SurfaceAlt"));
+            row.Children.Add(Ui.Text($"{count} {(count == 1 ? "asset" : "assets")}", muted: true, size: 12).Also(t => t.Margin = new Thickness(10, 0, 0, 0)));
+            custom.Children.Add(row);
+        }
+        panel.Children.Add(custom);
+
+        var add = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var box = new TextBox { MaxLength = 40, Width = 260 };
+        System.Windows.Automation.AutomationProperties.SetName(box, "New status name");
+        var error = Ui.Text("", size: 12, brushKey: "Brush.Danger").Also(t => t.Margin = new Thickness(12, 0, 0, 0));
+        void AddIt()
+        {
+            if (AssetStore.AddStatus(box.Text) is string err) { error.Text = err; return; }
+            Toaster.Show($"Added the status \u201C{box.Text.Trim()}\u201D.");
+            Reopen();
+        }
+        box.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { AddIt(); e.Handled = true; } };
+        var addButton = Ui.MakeButton(Ic.Add, "Add status", true, AddIt).Also(b => b.Margin = new Thickness(10, 0, 0, 0));
+        DockPanel.SetDock(box, Dock.Left);
+        DockPanel.SetDock(addButton, Dock.Left);
+        add.Children.Add(box);
+        add.Children.Add(addButton);
+        add.Children.Add(error);
+        panel.Children.Add(add);
+        panel.Children.Add(Ui.Wrap("Examples: Loaner, Awaiting pickup, To be wiped. Statuses are saved with your asset list.", muted: true, size: 12).Also(t => t.Margin = new Thickness(0, 10, 0, 0)));
+        return panel;
     }
 }

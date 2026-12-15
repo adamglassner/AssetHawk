@@ -23,7 +23,7 @@ public sealed class ImportExportView : UserControl
         var import = new StackPanel();
         import.Children.Add(Ui.CardHeader(Ic.Import, "Import a CSV"));
         import.Children.Add(Ui.Wrap("Adds the rows in a CSV file to your assets. Columns are matched by name, so most exports work as they are: " +
-                                    "“Serial number”, “S/N” and “Service tag” all count as Serial, “Memory” as RAM, “Processor” as CPU, and a single “Name” column is split into first and last name.", muted: true, lineHeight: 20));
+                                    "“Serial number”, “S/N” and “Service tag” all count as Serial, “Memory” as RAM, “Processor” as CPU, “BitLocker recovery key” as Recovery key, and a single “Name” column is split into first and last name. New statuses become custom statuses.", muted: true, lineHeight: 20));
         import.Children.Add(Ui.Wrap("Rows whose serial number is already in AssetHawk are skipped, so importing the same file twice doesn't make duplicates.", muted: true, lineHeight: 20)
             .Also(t => t.Margin = new Thickness(0, 10, 0, 0)));
         var importButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
@@ -39,8 +39,11 @@ public sealed class ImportExportView : UserControl
         var cols = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
         foreach (var c in CsvAssets.Columns) cols.Children.Add(Ui.Chip(c).Also(ch => ch.Margin = new Thickness(0, 0, 6, 6)));
         export.Children.Add(cols);
-        export.Children.Add(Ui.Wrap("RAM, CPU, Graphics, SSD and Asset tag are only filled in for laptops.", muted: true, size: 12).Also(t => t.Margin = new Thickness(0, 6, 0, 0)));
-        export.Children.Add(Ui.MakeButton(Ic.Export, "Export CSV…", true, ExportAll).Also(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 18, 0, 0); b.IsEnabled = n > 0; }));
+        export.Children.Add(Ui.Wrap("RAM, CPU, Graphics, SSD and Asset tag are only filled in for laptops; Encryption and Recovery key ID for laptops and desktops.", muted: true, size: 12).Also(t => t.Margin = new Thickness(0, 6, 0, 0)));
+        var keys = new CheckBox { Content = "Include BitLocker and FileVault recovery keys", Margin = new Thickness(0, 14, 0, 0) };
+        keys.ToolTip = "Adds a Recovery key column in plain text. Keep that file somewhere safe and delete it when you're done.";
+        export.Children.Add(keys);
+        export.Children.Add(Ui.MakeButton(Ic.Export, "Export CSV…", true, () => ExportAll(keys.IsChecked == true)).Also(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 16, 0, 0); b.IsEnabled = n > 0; }));
         grid.Children.Add(Ui.Card(export).At(2));
 
         root.Children.Add(grid);
@@ -49,9 +52,15 @@ public sealed class ImportExportView : UserControl
 
     private static string Desktop => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
-    public static void ExportAll()
+    public static void ExportAll() => ExportAll(false);
+
+    public static void ExportAll(bool includeKeys)
     {
         if (AssetStore.Assets.Count == 0) { Toaster.Show("There's nothing to export yet."); return; }
+        int keyCount = AssetStore.Assets.Count(a => a.RecoveryKey.Length > 0);
+        if (includeKeys && keyCount > 0 && !Prompts.Confirm("Export recovery keys?",
+                $"The CSV will contain {keyCount} recovery {(keyCount == 1 ? "key" : "keys")} in plain text. Anyone with the file can unlock those drives, so keep it somewhere safe and delete it when you're done.",
+                "Export with keys")) return;
         var dlg = new SaveFileDialog
         {
             Title = "Export assets",
@@ -62,7 +71,7 @@ public sealed class ImportExportView : UserControl
         if (dlg.ShowDialog() != true) return;
         try
         {
-            CsvAssets.ExportFile(dlg.FileName, AssetStore.Assets.OrderBy(a => a.LastName).ThenBy(a => a.FirstName).ThenBy(a => a.Title));
+            CsvAssets.ExportFile(dlg.FileName, AssetStore.Assets.OrderBy(a => a.LastName).ThenBy(a => a.FirstName).ThenBy(a => a.Title), includeKeys);
             Toaster.Show($"Exported {AssetStore.Assets.Count} assets to {Path.GetFileName(dlg.FileName)}.");
         }
         catch (Exception ex)

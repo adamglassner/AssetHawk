@@ -12,7 +12,9 @@ public static class AssetStore
 {
     private sealed class FileModel
     {
-        public int Version { get; set; } = 1;
+        public int Version { get; set; } = 2;
+        /// <summary>Your own statuses (besides the built-in ones), in the order they were added.</summary>
+        public List<string> CustomStatuses { get; set; } = [];
         public List<Asset> Assets { get; set; } = [];
     }
 
@@ -37,6 +39,7 @@ public static class AssetStore
         _inMemory = false;
         Problem = null;
         _assets = [];
+        AssetStatuses.Custom = [];
         string file = DataFile;
         try
         {
@@ -44,6 +47,7 @@ public static class AssetStore
             {
                 var model = JsonSerializer.Deserialize<FileModel>(File.ReadAllText(file), Json);
                 _assets = model?.Assets ?? [];
+                AssetStatuses.Custom = model?.CustomStatuses ?? [];
             }
         }
         catch (Exception ex)
@@ -53,11 +57,16 @@ public static class AssetStore
             try
             {
                 string bak = file + ".bak";
-                if (File.Exists(bak)) _assets = JsonSerializer.Deserialize<FileModel>(File.ReadAllText(bak), Json)?.Assets ?? [];
+                if (File.Exists(bak))
+                {
+                    var model = JsonSerializer.Deserialize<FileModel>(File.ReadAllText(bak), Json);
+                    _assets = model?.Assets ?? [];
+                    AssetStatuses.Custom = model?.CustomStatuses ?? [];
+                }
             }
             catch { /* nothing more to try */ }
         }
-        foreach (var a in _assets) a.Normalize();
+        foreach (var a in _assets) { a.Normalize(); RememberStatus(a.Status); }
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
@@ -65,6 +74,7 @@ public static class AssetStore
     public static void LoadSampleInMemory()
     {
         _inMemory = true;
+        AssetStatuses.Custom = ["Loaner"];
         _assets = SampleAssets.Create();
         Changed?.Invoke(null, EventArgs.Empty);
     }
@@ -94,6 +104,7 @@ public static class AssetStore
     public static void Save(Asset asset)
     {
         asset.Normalize();
+        RememberStatus(asset.Status);
         asset.Updated = DateTime.Now;
         int i = _assets.FindIndex(a => a.Id == asset.Id);
         if (i >= 0) _assets[i] = asset;
@@ -110,11 +121,60 @@ public static class AssetStore
         foreach (var a in assets)
         {
             a.Normalize();
+            RememberStatus(a.Status);
             a.Created = a.Updated = DateTime.Now;
             _assets.Add(a);
         }
         Save();
     }
+
+    /// <summary>A status that isn't built in becomes one of your custom statuses.</summary>
+    private static void RememberStatus(string status)
+    {
+        if (status.Length > 0 && !AssetStatuses.All.Contains(status, StringComparer.OrdinalIgnoreCase)) AssetStatuses.Custom.Add(status);
+    }
+
+    /// <summary>Adds a custom status (Settings). Returns an error, or null.</summary>
+    public static string? AddStatus(string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0) return "Type a name for the status.";
+        if (name.Length > 40) return "Keep status names under 40 characters.";
+        if (AssetStatuses.All.Contains(name, StringComparer.OrdinalIgnoreCase)) return $"\u201C{name}\u201D is already a status.";
+        AssetStatuses.Custom.Add(name);
+        Save();
+        return null;
+    }
+
+    /// <summary>Renames a custom status everywhere it's used.</summary>
+    public static string? RenameStatus(string oldName, string newName)
+    {
+        newName = newName.Trim();
+        if (newName.Length == 0) return "Type a name for the status.";
+        if (newName.Length > 40) return "Keep status names under 40 characters.";
+        if (!newName.Equals(oldName, StringComparison.OrdinalIgnoreCase) && AssetStatuses.All.Contains(newName, StringComparer.OrdinalIgnoreCase))
+            return $"\u201C{newName}\u201D is already a status.";
+        int i = AssetStatuses.Custom.FindIndex(c => c.Equals(oldName, StringComparison.OrdinalIgnoreCase));
+        if (i < 0) return "Built-in statuses can't be renamed.";
+        AssetStatuses.Custom[i] = newName;
+        foreach (var a in _assets.Where(a => a.Status.Equals(oldName, StringComparison.OrdinalIgnoreCase))) a.Status = newName;
+        Save();
+        return null;
+    }
+
+    /// <summary>Removes a custom status; assets that had it move to <paramref name="moveTo"/>.</summary>
+    public static void RemoveStatus(string name, string moveTo)
+    {
+        AssetStatuses.Custom.RemoveAll(c => c.Equals(name, StringComparison.OrdinalIgnoreCase));
+        foreach (var a in _assets.Where(a => a.Status.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            a.Status = moveTo;
+            a.Updated = DateTime.Now;
+        }
+        Save();
+    }
+
+    public static int CountWithStatus(string status) => _assets.Count(a => a.Status.Equals(status, StringComparison.OrdinalIgnoreCase));
 
     public static void Delete(Asset asset)
     {
@@ -131,7 +191,7 @@ public static class AssetStore
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 string tmp = file + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(new FileModel { Assets = _assets }, Json));
+                File.WriteAllText(tmp, JsonSerializer.Serialize(new FileModel { CustomStatuses = AssetStatuses.Custom, Assets = _assets }, Json));
                 if (File.Exists(file)) File.Replace(tmp, file, file + ".bak", ignoreMetadataErrors: true);
                 else File.Move(tmp, file);
                 Problem = null;

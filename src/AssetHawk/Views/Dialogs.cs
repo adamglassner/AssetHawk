@@ -44,3 +44,24 @@ public static class Prompts
         new InfoDialog(title, message, glyph).ShowDialog();
     }
 }
+
+/// <summary>Asks for one line of text (rename a status…).</summary>
+public sealed class TextPromptDialog : DialogShell
+{
+    private readonly TextBox _box = new() { MaxLength = 40 };
+    private readonly Func<string, string?> _apply;
+
+    /// <param name="apply">Checks and applies the text; returns an error message, or null to close.</param>
+    public TextPromptDialog(string title, string label, string text, string saveText, Func<string, string?> apply)
+        : base(title, "", allowDelete: false, saveText, width: 440)
+    {
+        HeaderGlyph = Ic.Flag;
+        _apply = apply;
+        _box.Text = text;
+        System.Windows.Automation.AutomationProperties.SetName(_box, label);
+        AddField(label, _box);
+        Loaded += (_, _) => { _box.Focus(); _box.SelectAll(); };
+    }
+
+    protected override string? TrySave() => _apply(_box.Text);
+}
