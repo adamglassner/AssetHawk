@@ -317,6 +317,7 @@ public sealed class AssetEditor : DialogShell
 
     protected override string? TrySave()
     {
+        if (SyncService.ReadOnly) return "Your account on AssetHawk Server is view-only, so changes can't be saved.";
         var a = _asset;
         a.FirstName = _first.Text; a.LastName = _last.Text; a.Email = _email.Text;
         a.Type = CurrentType();
@@ -361,6 +362,7 @@ public sealed class AssetEditor : DialogShell
         if (dlg.ShowDialog() != true) return;
         if (dlg.DeleteRequested)
         {
+            if (!ServerUi.CanChange()) return;
             AssetStore.Delete(asset);
             Toaster.Show($"Deleted {asset.Title}.");
             return;
@@ -372,6 +374,7 @@ public sealed class AssetEditor : DialogShell
     /// <summary>Asks first, then deletes.</summary>
     public static void Delete(Asset asset)
     {
+        if (!ServerUi.CanChange()) return;
         if (!Prompts.Confirm("Delete asset?", $"{asset.Title}{(asset.Serial.Length > 0 ? " (serial " + asset.Serial + ")" : "")} will be removed from AssetHawk. This can't be undone.", "Delete")) return;
         AssetStore.Delete(asset);
         Toaster.Show($"Deleted {asset.Title}.");

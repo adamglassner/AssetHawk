@@ -63,12 +63,32 @@ jobs:
             exit 1
           }
 
-      - name: Self-test (asset rules, CSV, editor, every page in both themes)
+      - name: Self-test with a test AssetHawk Server (asset rules, CSV, keys, editor, every page, sync)
         shell: pwsh
+        env:
+          AH_TEST_SERVER: http://localhost:18595
+          AH_TEST_USER: tester
+          AH_TEST_PASSWORD: tester-password-1
         run: |
+          # The test server runs inside this step (processes started in earlier steps are stopped when the step ends)
+          dotnet build server/AssetHawk.Server -c Release -o $env:RUNNER_TEMP\ahserver
+          if ($LASTEXITCODE) { Write-Host "::error::Building the test server failed"; exit 1 }
+          $env:AH_DATA = Join-Path $env:RUNNER_TEMP 'ahserver-data'
+          $env:AH_PORT = '18595'
+          $env:AH_ADMIN_USERNAME = 'tester'
+          $env:AH_ADMIN_PASSWORD = 'tester-password-1'
+          Start-Process (Join-Path $env:RUNNER_TEMP 'ahserver\AssetHawkServer.exe') -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP 'ahserver.log') -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'ahserver.err')
+          $up = $false
+          for ($i = 0; $i -lt 60; $i++) { try { Invoke-RestMethod http://localhost:18595/api/v1/info | Out-Null; $up = $true; break } catch { Start-Sleep 1 } }
+          if (-not $up) {
+            Get-Content (Join-Path $env:RUNNER_TEMP 'ahserver.log'), (Join-Path $env:RUNNER_TEMP 'ahserver.err') -ErrorAction SilentlyContinue | Write-Host
+            Write-Host "::error::The test AssetHawk Server didn't start"
+            exit 1
+          }
+          Write-Host "Server is up"
           $out = Join-Path $env:RUNNER_TEMP 'selftest.txt'
           $p = Start-Process dist/AssetHawk.exe -ArgumentList '--self-test', "`"$out`"" -PassThru
-          if (-not $p.WaitForExit(240000)) { Stop-Process -Id $p.Id -Force; if (Test-Path $out) { Get-Content $out | Write-Host }; throw 'Self-test timed out' }
+          if (-not $p.WaitForExit(300000)) { Stop-Process -Id $p.Id -Force; if (Test-Path $out) { Get-Content $out | Write-Host }; throw 'Self-test timed out' }
           if (Test-Path $out) { Get-Content $out | Tee-Object -Variable lines | Write-Host } else { $lines = @('(no output file)') }
           "## Self-test`n``````n$($lines -join "`n")`n``````" >> $env:GITHUB_STEP_SUMMARY
           foreach ($l in $lines | Where-Object { $_ -like 'FAIL*' }) { Write-Host "::error::$(($l -replace '%','%25') -replace '\r?\n',' ')" }

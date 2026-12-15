@@ -8,7 +8,7 @@ namespace AssetHawk.Services;
 /// The asset list, saved as JSON (default %AppData%\AssetHawk\assets.json). Every change is written straight away:
 /// to a temporary file first, then swapped in, keeping the previous copy as assets.json.bak.
 /// </summary>
-public static class AssetStore
+public static partial class AssetStore
 {
     private sealed class FileModel
     {
@@ -17,6 +17,8 @@ public static class AssetStore
         public List<string> CustomStatuses { get; set; } = [];
         /// <summary>Set when recovery keys are protected by a master password (null: DPAPI for the Windows account).</summary>
         public VaultInfo? Vault { get; set; }
+        /// <summary>AssetHawk Server bookkeeping (what still has to be sent, how far this PC has caught up).</summary>
+        public SyncState? Sync { get; set; }
         public List<Asset> Assets { get; set; } = [];
     }
 
@@ -41,6 +43,7 @@ public static class AssetStore
         _inMemory = false;
         Problem = null;
         _assets = [];
+        _sync = new();
         AssetStatuses.Custom = [];
         KeyProtector.SetVault(null);
         string file = DataFile;
@@ -52,6 +55,7 @@ public static class AssetStore
                 _assets = model?.Assets ?? [];
                 AssetStatuses.Custom = model?.CustomStatuses ?? [];
                 KeyProtector.SetVault(model?.Vault);
+                _sync = model?.Sync ?? new();
             }
         }
         catch (Exception ex)
@@ -82,6 +86,7 @@ public static class AssetStore
     public static void LoadSampleInMemory()
     {
         _inMemory = true;
+        _sync = new();
         KeyProtector.SetVault(null);
         AssetStatuses.Custom = ["Loaner"];
         _assets = SampleAssets.Create();
@@ -122,6 +127,7 @@ public static class AssetStore
             asset.Created = asset.Updated;
             _assets.Add(asset);
         }
+        Mark(asset.Id);
         Save();
     }
 
@@ -133,6 +139,7 @@ public static class AssetStore
             RememberStatus(a.Status);
             a.Created = a.Updated = DateTime.Now;
             _assets.Add(a);
+            Mark(a.Id);
         }
         Save();
     }
@@ -140,7 +147,11 @@ public static class AssetStore
     /// <summary>A status that isn't built in becomes one of your custom statuses.</summary>
     private static void RememberStatus(string status)
     {
-        if (status.Length > 0 && !AssetStatuses.All.Contains(status, StringComparer.OrdinalIgnoreCase)) AssetStatuses.Custom.Add(status);
+        if (status.Length > 0 && !AssetStatuses.All.Contains(status, StringComparer.OrdinalIgnoreCase))
+        {
+            AssetStatuses.Custom.Add(status);
+            MarkStatuses();
+        }
     }
 
     /// <summary>Adds a custom status (Settings). Returns an error, or null.</summary>
@@ -151,6 +162,7 @@ public static class AssetStore
         if (name.Length > 40) return "Keep status names under 40 characters.";
         if (AssetStatuses.All.Contains(name, StringComparer.OrdinalIgnoreCase)) return $"\u201C{name}\u201D is already a status.";
         AssetStatuses.Custom.Add(name);
+        MarkStatuses();
         Save();
         return null;
     }
@@ -166,7 +178,8 @@ public static class AssetStore
         int i = AssetStatuses.Custom.FindIndex(c => c.Equals(oldName, StringComparison.OrdinalIgnoreCase));
         if (i < 0) return "Built-in statuses can't be renamed.";
         AssetStatuses.Custom[i] = newName;
-        foreach (var a in _assets.Where(a => a.Status.Equals(oldName, StringComparison.OrdinalIgnoreCase))) a.Status = newName;
+        foreach (var a in _assets.Where(a => a.Status.Equals(oldName, StringComparison.OrdinalIgnoreCase))) { a.Status = newName; a.Updated = DateTime.Now; Mark(a.Id); }
+        MarkStatuses();
         Save();
         return null;
     }
@@ -179,7 +192,9 @@ public static class AssetStore
         {
             a.Status = moveTo;
             a.Updated = DateTime.Now;
+            Mark(a.Id);
         }
+        MarkStatuses();
         Save();
     }
 
@@ -191,7 +206,7 @@ public static class AssetStore
     private static void ReopenAll(bool save)
     {
         bool changed = false;
-        foreach (var a in _assets) changed |= a.Reopen();
+        foreach (var a in _assets) if (a.Reopen()) { changed = true; Mark(a.Id); }
         if (changed && save) Save();
     }
 
@@ -216,7 +231,8 @@ public static class AssetStore
     {
         foreach (var a in _assets) a.RecoveryKeyProtected.ToString(); // make sure every key has its current blob
         KeyProtector.CreateVault(password);
-        foreach (var a in _assets) a.Reprotect();
+        foreach (var a in _assets) { a.Reprotect(); if (a.HasRecoveryKey) Mark(a.Id); }
+        MarkVault();
         Remember(remember);
         Save();
     }
@@ -251,7 +267,8 @@ public static class AssetStore
     {
         if (KeyProtector.IsLocked) throw new InvalidOperationException("Unlock the recovery keys first.");
         KeyProtector.CreateVault(password);
-        foreach (var a in _assets) a.Reprotect();
+        foreach (var a in _assets) { a.Reprotect(); if (a.HasRecoveryKey) Mark(a.Id); }
+        MarkVault();
         Remember(remember);
         Save();
     }
@@ -260,6 +277,7 @@ public static class AssetStore
     public static void RemoveMasterPassword()
     {
         if (KeyProtector.IsLocked) throw new InvalidOperationException("Unlock the recovery keys first.");
+        if (Tracking) throw new InvalidOperationException("Disconnect from AssetHawk Server first: recovery keys on a server always need the master password.");
         KeyProtector.RemoveVault();
         foreach (var a in _assets) a.Reprotect();
         Remember(false);
@@ -270,11 +288,14 @@ public static class AssetStore
 
     public static void Delete(Asset asset)
     {
+        var existing = Find(asset.Id) ?? asset;
         _assets.RemoveAll(a => a.Id == asset.Id);
+        MarkDeleted(existing);
         Save();
     }
 
-    private static void Save()
+    /// <summary>Writes the list to disk (and lets the open pages and the sync service know).</summary>
+    internal static void Save()
     {
         if (!_inMemory)
         {
@@ -283,7 +304,7 @@ public static class AssetStore
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 string tmp = file + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(new FileModel { CustomStatuses = AssetStatuses.Custom, Vault = KeyProtector.Vault, Assets = _assets }, Json));
+                File.WriteAllText(tmp, JsonSerializer.Serialize(new FileModel { CustomStatuses = AssetStatuses.Custom, Vault = KeyProtector.Vault, Sync = Tracking || _sync.Cursor > 0 ? _sync : null, Assets = _assets }, Json));
                 if (File.Exists(file)) File.Replace(tmp, file, file + ".bak", ignoreMetadataErrors: true);
                 else File.Move(tmp, file);
                 Problem = null;

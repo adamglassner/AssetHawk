@@ -1,4 +1,7 @@
 using System.IO;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using AssetHawk.Sync;
 using System.Windows;
 using System.Windows.Threading;
 using AssetHawk.Models;
@@ -43,9 +46,9 @@ public static class SelfTest
         try { File.WriteAllText(OutputFile!, ""); } catch { /* best effort */ }
         _watchdog = new System.Threading.Timer(_ =>
         {
-            try { File.AppendAllText(OutputFile!, $"FAIL  watchdog: still running after 3 minutes (last step: {_current})" + Environment.NewLine); } catch { }
+            try { File.AppendAllText(OutputFile!, $"FAIL  watchdog: still running after 4 minutes (last step: {_current})" + Environment.NewLine); } catch { }
             Environment.Exit(99);
-        }, null, TimeSpan.FromMinutes(3), Timeout.InfiniteTimeSpan);
+        }, null, TimeSpan.FromMinutes(4), Timeout.InfiniteTimeSpan);
     }
 
     private static async Task Check(string what, Func<Task> action)
@@ -60,6 +63,125 @@ public static class SelfTest
     private static void Expect(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    // ----- AssetHawk Server (CI starts a test server) -----
+
+    private static async Task<SyncResponse> RemoteSync(HttpClient http, string url, string token, long cursor, params SyncRecord[] changes)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, url + "/api/v1/sync") { Content = JsonContent.Create(new SyncRequest(cursor, [.. changes]), options: Protocol.Json) };
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        var r = await http.SendAsync(req);
+        if (!r.IsSuccessStatusCode) throw new InvalidOperationException($"remote sync: {(int)r.StatusCode} {await r.Content.ReadAsStringAsync()}");
+        return (await r.Content.ReadFromJsonAsync<SyncResponse>(Protocol.Json))!;
+    }
+
+    private static async Task ServerChecks(string server, string user, string password)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        string url = "", remoteToken = "";
+        long remoteCursor = 0;
+        string key = "512836-104566-633028-271909-490017-112475-638044-219802";
+
+        await Check("server: connect and upload this PC's list (keys sealed with the master password)", async () =>
+        {
+            AssetStore.SetMasterPassword("sync master password 1", remember: false);
+            var (u, login, all) = await SyncService.SignInAsync(server, user, password);
+            Expect(!all.Records.Any(r => !r.Deleted), "the test server isn't empty");
+            url = u;
+            SyncService.Finish(url, login);
+            AssetStore.StartUpload(all.Cursor);
+            await SyncService.SyncNowAsync();
+            Expect(SyncService.LastError == null, "sync error: " + SyncService.LastError);
+            Expect(!AssetStore.SyncInfo.HasChanges, "changes left to send");
+            Expect(AssetStore.Assets.All(a => a.ServerRev > 0), "assets without a server revision");
+        });
+
+        await Check("server: another PC gets everything, keys only as master-password blobs", async () =>
+        {
+            var login = await (await http.PostAsJsonAsync(url + "/api/v1/login", new LoginRequest(user, password, "Second PC", "Windows", "test"), Protocol.Json)).Content.ReadFromJsonAsync<LoginResponse>(Protocol.Json);
+            remoteToken = login!.Token;
+            var res = await RemoteSync(http, url, remoteToken, 0);
+            remoteCursor = res.Cursor;
+            int assets = res.Records.Count(r => r.Kind == Protocol.KindAsset && !r.Deleted);
+            Expect(assets == AssetStore.Assets.Count, $"{assets} assets on the server, {AssetStore.Assets.Count} here");
+            Expect(res.Records.Any(r => r.Kind == Protocol.KindVault), "no master password record");
+            Expect(res.Records.Any(r => r.Kind == Protocol.KindSettings && r.Data!.Contains("Loaner")), "custom statuses missing");
+            string allData = string.Join("\n", res.Records.Select(r => r.Data));
+            Expect(!allData.Contains("dpapi:") && !allData.Contains("512836"), "a key reached the server unsealed");
+            Expect(allData.Contains("mp:"), "no sealed keys on the server");
+        });
+
+        await Check("server: changes from another PC arrive", async () =>
+        {
+            var all = await RemoteSync(http, url, remoteToken, 0);
+            var rec = all.Records.First(r => r.Kind == Protocol.KindAsset && r.Data!.Contains("Latitude 7440"));
+            var json = JsonNode.Parse(rec.Data!)!;
+            json["Model"] = "Latitude 7450";
+            var res = await RemoteSync(http, url, remoteToken, all.Cursor, new SyncRecord(Protocol.KindAsset, rec.Id, 0, rec.Rev, false, DateTime.UtcNow, json.ToJsonString()));
+            Expect(res.Conflicts.Count == 0, "remote edit refused");
+            remoteCursor = res.Cursor;
+            await SyncService.SyncNowAsync();
+            var here = AssetStore.Find(rec.Id)!;
+            Expect(here.Model == "Latitude 7450", "the other PC's change didn't arrive: " + here.Model);
+            Expect(here.RecoveryKey == key, "the key didn't survive the round trip");
+        });
+
+        await Check("server: when two PCs change the same asset, the first save wins", async () =>
+        {
+            var all = await RemoteSync(http, url, remoteToken, 0);
+            var rec = all.Records.First(r => r.Kind == Protocol.KindAsset && r.Data!.Contains("OptiPlex 7010"));
+            var json = JsonNode.Parse(rec.Data!)!;
+            json["Status"] = "In use";
+            await RemoteSync(http, url, remoteToken, all.Cursor, new SyncRecord(Protocol.KindAsset, rec.Id, 0, rec.Rev, false, DateTime.UtcNow, json.ToJsonString()));
+            var mine = AssetStore.Find(rec.Id)!.Clone();
+            mine.Status = AssetStatuses.Retired;
+            AssetStore.Save(mine);
+            await SyncService.SyncNowAsync();
+            Expect(AssetStore.Find(rec.Id)!.Status == AssetStatuses.InUse, "the later edit overwrote the first");
+            Expect(!AssetStore.SyncInfo.HasChanges, "the turned-down change is still waiting");
+        });
+
+        await Check("server: deletes, new statuses and a new master password reach the other PC", async () =>
+        {
+            var gone = AssetStore.Assets.First(a => a.Type == AssetTypes.Printer);
+            AssetStore.Delete(gone);
+            Expect(AssetStore.AddStatus("Sync test status") == null, "status");
+            string oldSalt = KeyProtector.Vault!.Salt;
+            AssetStore.ChangeMasterPassword("sync master password 2", remember: false);
+            await SyncService.SyncNowAsync();
+            Expect(SyncService.LastError == null && !AssetStore.SyncInfo.HasChanges, "not everything was sent: " + SyncService.LastError);
+            var res = await RemoteSync(http, url, remoteToken, remoteCursor);
+            Expect(res.Records.Any(r => r.Id == gone.Id && r.Deleted), "delete didn't arrive");
+            Expect(res.Records.Any(r => r.Kind == Protocol.KindSettings && r.Data!.Contains("Sync test status")), "status didn't arrive");
+            Expect(res.Records.Any(r => r.Kind == Protocol.KindVault && !r.Data!.Contains(oldSalt)), "new master password didn't arrive");
+        });
+
+        await Check("server: a new master password from another PC locks the keys here", async () =>
+        {
+            var all = await RemoteSync(http, url, remoteToken, 0);
+            var vault = all.Records.First(r => r.Kind == Protocol.KindVault);
+            var other = JsonNode.Parse(vault.Data!)!;
+            other["Salt"] = Convert.ToBase64String(new byte[16]);
+            await RemoteSync(http, url, remoteToken, all.Cursor, new SyncRecord(Protocol.KindVault, Protocol.VaultId, 0, vault.Rev, false, DateTime.UtcNow, other.ToJsonString()));
+            await SyncService.SyncNowAsync();
+            Expect(KeyProtector.IsLocked && AssetStore.Assets.Any(a => a.RecoveryKeyLocked), "keys didn't lock for the new master password");
+            // Put ours back so the list stays usable
+            await RemoteSync(http, url, remoteToken, (await RemoteSync(http, url, remoteToken, 0)).Cursor,
+                new SyncRecord(Protocol.KindVault, Protocol.VaultId, 0, (await RemoteSync(http, url, remoteToken, 0)).Records.First(r => r.Kind == Protocol.KindVault).Rev, false, DateTime.UtcNow, vault.Data));
+            await SyncService.SyncNowAsync();
+            Expect(AssetStore.Unlock("sync master password 2", false), "couldn't unlock with the restored master password");
+        });
+
+        await Check("server: settings page and disconnecting", async () =>
+        {
+            MainWindow.Instance!.GoTo("settings", force: true);
+            await Idle();
+            await SyncService.DisconnectAsync();
+            Expect(!SyncService.Connected && !AssetStore.Tracking && AssetStore.Assets.Count > 0, "disconnect");
+            MainWindow.Instance!.GoTo("settings", force: true);
+            await Idle();
+        });
     }
 
     public static Task Idle() => Application.Current.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task;
@@ -403,6 +525,11 @@ public static class SelfTest
             AssetStore.AddRange(keep.Select(a => a.Clone()));
             Expect(AssetStore.Assets.Count == keep.Count, "couldn't restore the sample assets");
         });
+
+        if (Environment.GetEnvironmentVariable("AH_TEST_SERVER") is { Length: > 0 } server)
+            await ServerChecks(server, Environment.GetEnvironmentVariable("AH_TEST_USER") ?? "tester", Environment.GetEnvironmentVariable("AH_TEST_PASSWORD") ?? "");
+        else
+            Write("SKIP  AssetHawk Server checks (set AH_TEST_SERVER to run them)");
 
         Write(_failures == 0 ? "All checks passed." : $"{_failures} check(s) failed.");
         return _failures;

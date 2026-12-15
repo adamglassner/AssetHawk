@@ -27,6 +27,7 @@ public partial class MainWindow : Window
 
         App.ThemeChanged += OnThemeChanged;
         AssetStore.Changed += OnAssetsChanged;
+        SyncService.StatusChanged += OnAssetsChanged;
         SourceInitialized += (_, _) => SystemTheme.ApplyTitleBar(this, App.IsDark);
         UpdateThemeButton();
         UpdateStorageCard();
@@ -145,8 +146,22 @@ public partial class MainWindow : Window
     {
         UpdateKeysButton();
         int n = AssetStore.Assets.Count;
-        StorageDetail.Text = $"{n} {(n == 1 ? "asset" : "assets")} · {Path.GetFileName(AssetStore.DataFile)}";
-        StorageDetail.ToolTip = AssetStore.DataFile;
+        string count = $"{n} {(n == 1 ? "asset" : "assets")}";
+        if (SyncService.Connected)
+        {
+            bool problem = SyncService.LastError != null;
+            StorageGlyph.Text = problem ? Ic.CloudOff : Ic.CloudSync;
+            StorageTitle.Text = problem ? "Can't reach the server" : SyncService.Busy ? "Syncing…" : "Synced with server";
+            StorageDetail.Text = problem ? $"{count} · changes are kept on this PC" : $"{count} · {(App.Settings.LastSync is DateTime t ? HomeView.When(t) : "")}";
+            StorageDetail.ToolTip = SyncService.LastError ?? $"{App.Settings.ServerUrl} as {App.Settings.ServerUser}";
+        }
+        else
+        {
+            StorageGlyph.Text = Ic.HardDrive;
+            StorageTitle.Text = "Saved on this PC";
+            StorageDetail.Text = $"{count} · {Path.GetFileName(AssetStore.DataFile)}";
+            StorageDetail.ToolTip = AssetStore.DataFile;
+        }
     }
 
     // ----- Sidebar buttons and shortcuts -----
@@ -257,6 +272,7 @@ public partial class MainWindow : Window
     {
         App.ThemeChanged -= OnThemeChanged;
         AssetStore.Changed -= OnAssetsChanged;
+        SyncService.StatusChanged -= OnAssetsChanged;
         base.OnClosed(e);
         Application.Current.Shutdown();
     }

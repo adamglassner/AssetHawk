@@ -24,6 +24,9 @@ public sealed class SettingsView : UserControl
         // ----- Statuses -----
         root.Children.Add(Ui.Card(StatusesCard()).Also(c => c.Margin = new Thickness(0, 0, 0, 16)));
 
+        // ----- AssetHawk Server -----
+        root.Children.Add(Ui.Card(ServerCard()).Also(c => c.Margin = new Thickness(0, 0, 0, 16)));
+
         // ----- Recovery keys -----
         root.Children.Add(Ui.Card(KeysCard()).Also(c => c.Margin = new Thickness(0, 0, 0, 16)));
 
@@ -102,6 +105,50 @@ public sealed class SettingsView : UserControl
 
     private static void Reopen() => MainWindow.Instance?.GoTo("settings", force: true);
 
+    private static StackPanel ServerCard()
+    {
+        var panel = new StackPanel();
+        bool on = SyncService.Connected;
+        var badge = !on ? Ui.Badge("Not connected", "Brush.TextMuted", "Brush.SurfaceAlt")
+            : SyncService.LastError != null ? Ui.Badge("Can't sync", "Brush.Warn", "Brush.WarnSoft", Ic.Warning)
+            : Ui.Badge(SyncService.ReadOnly ? "Connected · view only" : "Connected", "Brush.Positive", "Brush.PositiveSoft", Ic.CloudSync);
+        panel.Children.Add(Ui.CardHeader(Ic.Server, "AssetHawk Server", badge));
+        if (!on)
+        {
+            panel.Children.Add(Ui.Wrap("Optional. With AssetHawk Server, every admin works on one shared asset list: changes show up on the other PCs within seconds, " +
+                                       "and each PC keeps its own copy, so AssetHawk still works when the server is off. Get the server from the Bytehawk Studio Launcher (Bytehawk Servers).",
+                muted: true, lineHeight: 20));
+            panel.Children.Add(Ui.MakeButton(Ic.CloudSync, "Connect…", true, async () => { await ServerUi.ConnectAsync(); Reopen(); })
+                .Also(b => { b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0, 16, 0, 0); }));
+            return panel;
+        }
+        var info = AssetStore.SyncInfo;
+        panel.Children.Add(Ui.Wrap($"{App.Settings.ServerUrl} · signed in as {App.Settings.ServerUser}", lineHeight: 20));
+        string last = App.Settings.LastSync is DateTime t ? HomeView.When(t) : "not yet";
+        panel.Children.Add(Ui.Wrap($"Last synced: {last}" + (info.HasChanges ? $" · {info.Pending.Count + info.Deletes.Count} change(s) waiting to send" : ""), muted: true, size: 12.5)
+            .Also(x => x.Margin = new Thickness(0, 4, 0, 0)));
+        if (SyncService.LastError is string err)
+            panel.Children.Add(Ui.Wrap(err, size: 12.5).Also(x => { x.Margin = new Thickness(0, 8, 0, 0); x.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Warn"); }));
+        if (SyncService.ReadOnly)
+            panel.Children.Add(Ui.Wrap("Your account is view-only: you can look at the shared list, but not change it.", muted: true, size: 12.5).Also(x => x.Margin = new Thickness(0, 8, 0, 0)));
+        var buttons = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
+        buttons.Children.Add(Ui.MakeButton(Ic.Sync, "Sync now", true, async () => { await SyncService.SyncNowAsync(); Toaster.Show(SyncService.LastError ?? "Up to date."); Reopen(); }));
+        buttons.Children.Add(Ui.MakeButton(Ic.Open, "Open web panel", false, () =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(App.Settings.ServerUrl!) { UseShellExecute = true }); } catch { }
+        }).Also(b => b.Margin = new Thickness(10, 0, 0, 0)));
+        buttons.Children.Add(Ui.MakeButton(Ic.PlugDisconnected, "Disconnect…", false, async () =>
+        {
+            string pending = info.HasChanges ? " Changes that haven't reached the server yet stay on this PC only." : "";
+            if (!Prompts.Confirm("Disconnect from the server?", "This PC keeps its copy of the list and stops syncing. You can connect again any time." + pending, "Disconnect", danger: false)) return;
+            await SyncService.DisconnectAsync();
+            Toaster.Show("Disconnected. The list on this PC is yours to keep.");
+            Reopen();
+        }).Also(b => b.Margin = new Thickness(10, 0, 0, 0)));
+        panel.Children.Add(buttons);
+        return panel;
+    }
+
     private static StackPanel KeysCard()
     {
         var panel = new StackPanel();
@@ -128,7 +175,7 @@ public sealed class SettingsView : UserControl
         {
             Add(Ui.MakeButton(Ic.Key, "Set master password…", true, () =>
             {
-                if (new SetMasterPasswordDialog(change: false).ShowDialog() == true)
+                if (ServerUi.CanChange() && new SetMasterPasswordDialog(change: false).ShowDialog() == true)
                 {
                     Toaster.Show("Master password set. Recovery keys are now encrypted with it.");
                     Reopen();
@@ -144,9 +191,12 @@ public sealed class SettingsView : UserControl
             Add(Ui.MakeButton(Ic.Lock, "Lock now", true, () => { AssetStore.Lock(); Toaster.Show("Recovery keys locked."); Reopen(); }));
             Add(Ui.MakeButton(Ic.Key, "Change master password…", false, () =>
             {
+                if (!ServerUi.CanChange()) return;
+                if (SyncService.Connected && !Prompts.Confirm("Change the master password for everyone?",
+                        "The asset list is shared on AssetHawk Server, so the new password applies to every admin. They'll be asked for it the next time they open a recovery key.", "Change it", danger: false)) return;
                 if (new SetMasterPasswordDialog(change: true).ShowDialog() == true) { Toaster.Show("Master password changed."); Reopen(); }
             }));
-            Add(Ui.MakeButton(Ic.Delete, "Remove master password…", false, () =>
+            if (!SyncService.Connected) Add(Ui.MakeButton(Ic.Delete, "Remove master password…", false, () =>
             {
                 if (!Prompts.Confirm("Remove the master password?",
                         "Recovery keys will be encrypted for your Windows account instead, so only you, on this PC, can read them. Other admins and PCs won't be able to open them any more.",
@@ -183,14 +233,14 @@ public sealed class SettingsView : UserControl
             var rename = Ui.MakeButton(Ic.Pencil, "Rename", false, () =>
             {
                 string old = st;
-                if (new TextPromptDialog("Rename status", "Status name", old, "Rename", name => AssetStore.RenameStatus(old, name)).ShowDialog() == true) Reopen();
+                if (ServerUi.CanChange() && new TextPromptDialog("Rename status", "Status name", old, "Rename", name => AssetStore.RenameStatus(old, name)).ShowDialog() == true) Reopen();
             });
             var remove = Ui.MakeButton(Ic.Delete, "Remove", false, () =>
             {
                 string msg = count == 0
                     ? $"\u201C{st}\u201D will be removed from your statuses."
                     : $"{count} {(count == 1 ? "asset has" : "assets have")} the status \u201C{st}\u201D. {(count == 1 ? "It" : "They")} will be set to {AssetStatuses.InStock.ToLowerInvariant()}.";
-                if (!Prompts.Confirm("Remove status?", msg, "Remove")) return;
+                if (!ServerUi.CanChange() || !Prompts.Confirm("Remove status?", msg, "Remove")) return;
                 AssetStore.RemoveStatus(st, AssetStatuses.InStock);
                 Reopen();
             }).Also(b => b.Margin = new Thickness(8, 0, 0, 0));
@@ -210,6 +260,7 @@ public sealed class SettingsView : UserControl
         var error = Ui.Text("", size: 12, brushKey: "Brush.Danger").Also(t => t.Margin = new Thickness(12, 0, 0, 0));
         void AddIt()
         {
+            if (!ServerUi.CanChange()) return;
             if (AssetStore.AddStatus(box.Text) is string err) { error.Text = err; return; }
             Toaster.Show($"Added the status \u201C{box.Text.Trim()}\u201D.");
             Reopen();

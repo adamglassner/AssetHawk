@@ -13,6 +13,7 @@ A lightweight asset manager for Windows 10/11 from **Bytehawk Studio**, in the H
 - **Disk encryption** (laptops and desktops): BitLocker or FileVault, with the recovery key and key ID. Keys are saved encrypted for your Windows account (DPAPI), so a copy of `assets.json` doesn't reveal them; only the same Windows account on the same PC can read them. Exporting keys to CSV is opt-in.
 - **Checks**: no duplicate serial numbers or asset tags, and email addresses and BitLocker recovery keys are checked.
 - **People**: one card per person (grouped by email) showing everything they have, plus a card for spare and unassigned equipment. The + on a card adds another asset for that person.
+- **AssetHawk Server (optional)**: share one asset list between admins and PCs (Settings → AssetHawk Server). See [server/README.md](server/README.md).
 - **Overview**: totals, a breakdown by type, and recently changed assets.
 - **Import & export**: CSV in and out (Excel, Google Sheets, GridHawk). Import matches columns by name, so most exports work as they are ("Serial number", "S/N", "Service tag", "Memory", "Processor", a single "Name" column…), and skips serial numbers that are already in AssetHawk. Drag a CSV onto the window to import it.
 - Light and dark mode (or match Windows), keyboard shortcuts (Ctrl+N new, Ctrl+F search, Ctrl+E export, Ctrl+I import).

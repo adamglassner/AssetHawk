@@ -68,14 +68,19 @@ public sealed class UnlockKeysDialog : DialogShell
     private readonly CheckBox _remember = new() { Content = "Remember on this PC", Margin = new Thickness(0, 0, 0, 8) };
     private int _attempts;
 
-    public UnlockKeysDialog()
-        : base("Unlock recovery keys", "Enter the master password for this asset list.", allowDelete: false, "Unlock", width: 460)
+    private readonly bool _apply;
+
+    /// <param name="apply">False to only check the password against the master password now in place (connecting to a
+    /// server), without reading or saving the asset list.</param>
+    public UnlockKeysDialog(bool apply = true, string? subtitle = null)
+        : base("Unlock recovery keys", subtitle ?? "Enter the master password for this asset list.", allowDelete: false, "Unlock", width: 460)
     {
+        _apply = apply;
         HeaderGlyph = Ic.Unlock;
         System.Windows.Automation.AutomationProperties.SetName(_password, "Master password");
         AddField("Master password", _password);
         _remember.ToolTip = "Unlocks automatically next time for your Windows account. Lock the keys in Settings to stop that.";
-        Body.Children.Add(_remember);
+        if (apply) Body.Children.Add(_remember);
         Loaded += (_, _) => _password.Focus();
     }
 
@@ -94,7 +99,7 @@ public sealed class UnlockKeysDialog : DialogShell
                 if (_attempts > 2) await Task.Delay(Math.Min(10, _attempts) * 400); // slow down guessing
                 return "That password isn't right.";
             }
-            Application.Current.Dispatcher.Invoke(() => AssetStore.Unlocked(remember));
+            if (_apply) Application.Current.Dispatcher.Invoke(() => AssetStore.Unlocked(remember));
             return (string?)null;
         });
     }

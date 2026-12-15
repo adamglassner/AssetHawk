@@ -26,6 +26,14 @@ public sealed class AppSettings
     public string? VaultSalt { get; set; }
     public string? VaultKey { get; set; }
 
+    /// <summary>AssetHawk Server (optional): its address, the account, this PC's sign-in token (DPAPI-protected), whether the
+    /// account can edit, and the last successful sync.</summary>
+    public string? ServerUrl { get; set; }
+    public string? ServerUser { get; set; }
+    public string? ServerToken { get; set; }
+    public bool ServerCanEdit { get; set; } = true;
+    public DateTime? LastSync { get; set; }
+
     // Window position and size, restored on the next start.
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }

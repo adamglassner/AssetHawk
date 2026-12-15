@@ -65,7 +65,11 @@ public partial class App : Application
         Settings = AppSettings.Load();
         ApplyTheme(Settings.Theme);
         if (SelfTest.IsRunning || Screenshots.IsRunning) AssetStore.LoadSampleInMemory();
-        else AssetStore.Load();
+        else
+        {
+            AssetStore.Load();
+            SyncService.Start();
+        }
 
         // Last-resort safety net: report unexpected errors instead of closing the app.
         DispatcherUnhandledException += (_, args) =>

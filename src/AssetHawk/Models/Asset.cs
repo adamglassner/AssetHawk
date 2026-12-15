@@ -107,6 +107,9 @@ public sealed class Asset
         }
     }
 
+    /// <summary>AssetHawk Server: the server's revision of this asset when this PC last synced it (0 = never synced).</summary>
+    public long ServerRev { get; set; }
+
     public DateTime Created { get; set; } = DateTime.Now;
     public DateTime Updated { get; set; } = DateTime.Now;
 

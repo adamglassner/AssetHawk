@@ -274,7 +274,7 @@ public sealed class AssetsView : UserControl
 
     private static void SetStatus(Asset a, string status)
     {
-        if (a.Status.Equals(status, StringComparison.OrdinalIgnoreCase)) return;
+        if (a.Status.Equals(status, StringComparison.OrdinalIgnoreCase) || !ServerUi.CanChange()) return;
         var copy = a.Clone();
         copy.Status = status;
         AssetStore.Save(copy);

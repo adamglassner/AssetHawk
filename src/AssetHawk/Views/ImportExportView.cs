@@ -105,6 +105,7 @@ public sealed class ImportExportView : UserControl
 
     public static void ImportFile(string path)
     {
+        if (!ServerUi.CanChange()) return;
         CsvAssets.ImportResult result;
         try
         {
