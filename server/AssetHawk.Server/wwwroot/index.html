@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AssetHawk Server</title>
+<link rel="icon" href="favicon.png">
+<style>
+  :root { --bg:#F3F6F8; --surface:#fff; --alt:#E9EFF2; --border:#D5DFE4; --text:#0F2027; --muted:#55707A; --side:#0E2A33; --sidetext:#fff; --sidemuted:#9EC3CC; --sidehover:#163945; --sidesel:#1F4A57;
+          --accent:#0B7A86; --accentsoft:#DBEFF1; --coral:#F4B740; --danger:#CF3048; --positive:#1A7F52; --warn:#B4690E; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0C1418; --surface:#131E23; --alt:#1A282E; --border:#27393F; --text:#E8F1F3; --muted:#95B0B7; --side:#071013; --sidehover:#12262C; --sidesel:#1B3A43;
+            --accent:#4CC6D1; --accentsoft:#173C42; --danger:#FF6F84; --positive:#62D29A; --warn:#EBA14A; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  .app { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+  aside { background: var(--side); color: var(--sidetext); padding: 22px 14px; display: flex; flex-direction: column; gap: 4px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; margin: 0 6px 18px; }
+  .logo img { width: 34px; height: 34px; }
+  .logo small { display: block; font-size: 11px; font-weight: 500; color: var(--sidemuted); }
+  nav button { all: unset; display: block; padding: 9px 14px; border-radius: 10px; cursor: pointer; color: var(--sidemuted); }
+  nav button:hover { background: var(--sidehover); color: #fff; }
+  nav button.on { background: var(--sidesel); color: #fff; font-weight: 600; }
+  aside .grow { flex: 1; }
+  aside .who { font-size: 12px; color: var(--sidemuted); margin: 0 8px 8px; }
+  main { padding: 32px 40px; max-width: 1180px; }
+  h1 { margin: 0 0 4px; font-size: 26px; } .sub { color: var(--muted); margin: 0 0 22px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px 22px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 12px; font-size: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px 18px; }
+  .tile b { display: block; font-size: 28px; margin-top: 2px; }
+  .muted { color: var(--muted); } .small { font-size: 12.5px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  button.b { font: inherit; border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 7px 14px; border-radius: 10px; cursor: pointer; }
+  button.b:hover { border-color: var(--accent); }
+  button.p { background: var(--accent); border-color: var(--accent); color: #fff; }
+  @media (prefers-color-scheme: dark) { button.p { color: #06262A; } }
+  .search { width: 320px; }
+  button.d { color: var(--danger); }
+  input, select { font: inherit; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); min-width: 0; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 9px; font-size: 12px; font-weight: 600; background: var(--accentsoft); color: var(--accent); }
+  .pill.off { background: var(--alt); color: var(--muted); } .pill.ok { color: var(--positive); }
+  code { background: var(--alt); padding: 2px 7px; border-radius: 6px; font-size: 12.5px; }
+  .center { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+  .login { width: 380px; } .login label { display: block; font-weight: 600; margin: 12px 0 5px; } .login input { width: 100%; }
+  .err { color: var(--danger); margin-top: 10px; min-height: 1em; }
+  .toast { position: fixed; right: 28px; bottom: 28px; background: var(--side); color: #fff; padding: 12px 16px; border-radius: 12px; display: none; max-width: 420px; }
+  .members label { display: inline-flex; gap: 6px; align-items: center; margin: 0 14px 6px 0; }
+  .log { font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; }
+  @media (max-width: 800px) { .app { grid-template-columns: 1fr; } .tiles { grid-template-columns: 1fr 1fr; } main { padding: 20px; } }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const when = d => d ? new Date(d).toLocaleString([], { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "never";
+let status = null, page = "overview";
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json", "X-AssetHawk": "admin" }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 204) return null;
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(j?.message || `Error ${r.status}`);
+  return j;
+}
+function toast(t) { const el = $("#toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = "none", 3000); }
+
+async function start() {
+  status = await api("GET", "/admin/api/status");
+  if (status.needsSetup) return form("Set up AssetHawk Server", "Create the first account. It's an admin: it runs this panel and can use the asset list in AssetHawk too.", "Create account", "/admin/api/setup", true);
+  if (!status.signedIn) return form("AssetHawk Server", "Sign in with an admin account.", "Sign in", "/admin/api/login", false);
+  shell();
+}
+
+function form(title, sub, button, url, setup) {
+  $("#root").innerHTML = `<div class="center"><div class="card login">
+    <div class="logo" style="color:var(--text);margin:0 0 14px"><img src="logo.png" alt="">${esc(title)}</div>
+    <p class="muted">${esc(sub)}</p>
+    <label for="u">Username</label><input id="u" autocomplete="username">
+    <label for="pw">Password</label><input id="pw" type="password" autocomplete="${setup ? "new-password" : "current-password"}">
+    ${setup ? `<label for="pw2">Password again</label><input id="pw2" type="password" autocomplete="new-password">` : ""}
+    <div class="err" id="err"></div>
+    <button class="b p" id="go" style="width:100%;margin-top:8px">${esc(button)}</button></div></div>`;
+  const go = async () => {
+    try {
+      if (setup && $("#pw").value !== $("#pw2").value) throw new Error("The passwords don't match.");
+      await api("POST", url, { username: $("#u").value, password: $("#pw").value });
+      start();
+    } catch (e) { $("#err").textContent = e.message; }
+  };
+  $("#go").onclick = go;
+  $("#root").addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+  $("#u").focus();
+}
+
+const pages = [["overview", "Overview"], ["assets", "Assets"], ["people", "People"], ["devices", "Devices"], ["activity", "Activity"], ["logs", "Logs"], ["server", "Server"]];
+
+function shell() {
+  $("#root").innerHTML = `<div class="app"><aside>
+    <div class="logo"><img src="logo.png" alt=""><div>AssetHawk<small>Server ${esc(status.version)}</small></div></div>
+    <nav>${pages.map(([k, t]) => `<button data-p="${k}" class="${k === page ? "on" : ""}">${t}</button>`).join("")}</nav>
+    <div class="grow"></div><div class="who">Signed in as ${esc(status.username)}</div>
+    <nav><button id="out">Sign out</button></nav></aside><main id="main"></main></div>`;
+  document.querySelectorAll("nav button[data-p]").forEach(b => b.onclick = () => { page = b.dataset.p; shell(); });
+  $("#out").onclick = async () => { await api("POST", "/admin/api/logout"); start(); };
+  render().catch(e => $("#main").innerHTML = `<div class="card err">${esc(e.message)}</div>`);
+}
+
+async function render() {
+  const m = $("#main");
+  const host = location.host;
+  if (page === "overview") {
+    status = await api("GET", "/admin/api/status");
+    m.innerHTML = `<h1>Overview</h1><p class="sub">${status.running ? `<span class="pill ok">Syncing</span>` : `<span class="pill off">Paused</span>`} · running as ${esc(status.howItRuns)} since ${when(status.started)}</p>
+      <div class="tiles"><div class="tile">Assets<b>${status.assets}</b></div><div class="tile">People<b>${status.users}</b></div><div class="tile">PCs signed in<b>${status.devices}</b></div><div class="tile">Recovery keys<b style="font-size:17px;margin-top:10px">${status.masterPassword ? "Master password set" : "No master password yet"}</b></div></div>
+      <div class="card"><h2>Connect AssetHawk</h2><p>In AssetHawk, open <b>Settings › AssetHawk Server</b>, enter this server's address and your username and password:</p>
+        <p><code>${esc(location.protocol + "//" + host)}</code></p><p class="muted small">From other PCs use this computer's name or IP address instead of localhost, and allow port ${status.port} through its firewall.</p></div>
+      <div class="card"><h2>Recovery keys</h2><p>BitLocker and FileVault keys reach this server already encrypted with your AssetHawk master password. The server never has the password, so it (and anyone who copies its data) can't read the keys. Everyone who uses the list needs the master password to see them in AssetHawk.</p></div>
+      <div class="card"><h2>This server</h2><p class="small">Data folder: <code>${esc(status.dataFolder)}</code> · database ${(status.databaseBytes / 1048576).toFixed(1)} MB · ${status.requests} requests, ${status.errors} errors since it started.</p>
+        <p class="muted small">Passwords travel as plain text over http. If people connect from outside your network, put the server behind HTTPS (a reverse proxy, or set AH_HTTPS_PORT and AH_HTTPS_CERT).</p></div>`;
+  }
+  if (page === "assets") {
+    const list = await api("GET", "/admin/api/assets");
+    const draw = q => {
+      q = (q || "").toLowerCase();
+      const rows = list.filter(a => !q || [a.name, a.email, a.type, a.status, a.manufacturer, a.model, a.serial, a.assetTag].join(" ").toLowerCase().includes(q));
+      $("#rows").innerHTML = rows.map(a => `<tr><td><b>${esc((a.manufacturer + " " + a.model).trim() || a.type)}</b><div class="muted small">${esc(a.type)}${a.encryption ? " · " + esc(a.encryption) + (a.hasKey ? " key saved" : "") : ""}</div></td>
+        <td>${a.name || a.email ? esc(a.name || a.email) + (a.name && a.email ? `<div class="muted small">${esc(a.email)}</div>` : "") : `<span class="pill off">Unassigned</span>`}</td>
+        <td><span class="pill">${esc(a.status)}</span></td><td><code>${esc(a.serial)}</code></td><td>${esc(a.assetTag)}</td><td class="muted small">${when(a.modified)}${a.by ? "<br>by " + esc(a.by) : ""}</td></tr>`).join("")
+        || `<tr><td colspan="6" class="muted">${list.length ? "Nothing matches." : "No assets yet. Connect AssetHawk to this server to upload your list."}</td></tr>`;
+    };
+    m.innerHTML = `<h1>Assets</h1><p class="sub">${list.length} assets on this server, as AssetHawk last synced them. Edit them in AssetHawk; recovery keys never show here.</p>
+      <div class="card"><div class="row" style="margin-bottom:12px"><input id="q" class="search" placeholder="Search name, email, model, serial, tag…"></div>
+      <table><tr><th>Asset</th><th>Assigned to</th><th>Status</th><th>Serial</th><th>Asset tag</th><th>Last changed</th></tr><tbody id="rows"></tbody></table></div>`;
+    $("#q").oninput = e => draw(e.target.value);
+    draw("");
+  }
+  if (page === "people") {
+    const users = await api("GET", "/admin/api/users");
+    const role = u => u.isAdmin ? `<span class="pill">Admin</span>` : u.readOnly ? `<span class="pill off">View only</span>` : `<span class="pill ok">Can edit</span>`;
+    m.innerHTML = `<h1>People</h1><p class="sub">Everyone who can sign in. They all share one asset list. Admins can also use this panel; view-only accounts can't change anything.</p>
+      <div class="card"><h2>Add a person</h2><div class="row"><input id="nu" placeholder="Username"><input id="np" type="password" placeholder="Password (8+ characters)">
+        <select id="nr"><option value="edit">Can edit</option><option value="view">View only</option><option value="admin">Admin</option></select><button class="b p" id="add">Add</button></div></div>
+      <div class="card"><table><tr><th>Name</th><th>Access</th><th>PCs</th><th>Last seen</th><th></th></tr>
+      ${users.map(u => `<tr><td><b>${esc(u.username)}</b> ${u.disabled ? `<span class="pill off">Turned off</span>` : ""}</td><td>${role(u)}</td>
+        <td>${u.devices}</td><td class="muted">${when(u.lastSeen)}</td>
+        <td class="row" style="justify-content:flex-end"><select data-role="${u.id}"><option value="edit" ${!u.isAdmin && !u.readOnly ? "selected" : ""}>Can edit</option><option value="view" ${u.readOnly ? "selected" : ""}>View only</option><option value="admin" ${u.isAdmin ? "selected" : ""}>Admin</option></select>
+        <button class="b" data-pw="${u.id}">New password</button>
+        <button class="b" data-dis="${u.id}" data-v="${!u.disabled}">${u.disabled ? "Turn on" : "Turn off"}</button><button class="b d" data-del="${u.id}" data-n="${esc(u.username)}">Delete</button></td></tr>`).join("")}</table></div>`;
+    $("#add").onclick = async () => { const r = $("#nr").value; try { await api("POST", "/admin/api/users", { username: $("#nu").value, password: $("#np").value, admin: r === "admin", readOnly: r === "view" }); toast("Account created."); render(); } catch (e) { toast(e.message); } };
+    m.querySelectorAll("[data-role]").forEach(s => s.onchange = async () => { const r = s.value; try { await api("POST", `/admin/api/users/${s.dataset.role}`, { admin: r === "admin", readOnly: r === "view" }); toast("Access changed."); render(); } catch (e) { toast(e.message); render(); } });
+    m.querySelectorAll("[data-pw]").forEach(b => b.onclick = async () => { const p = prompt("New password (8 or more characters):"); if (!p) return; try { await api("POST", `/admin/api/users/${b.dataset.pw}/password`, { password: p }); toast("Password changed."); } catch (e) { toast(e.message); } });
+    m.querySelectorAll("[data-dis]").forEach(b => b.onclick = async () => { try { await api("POST", `/admin/api/users/${b.dataset.dis}`, { disabled: b.dataset.v === "true" }); render(); } catch (e) { toast(e.message); } });
+    m.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (!confirm(`Delete the account ${b.dataset.n}? The asset list isn't affected.`)) return; try { await api("DELETE", `/admin/api/users/${b.dataset.del}`); render(); } catch (e) { toast(e.message); } });
+  }
+  if (page === "devices") {
+    const d = await api("GET", "/admin/api/devices");
+    m.innerHTML = `<h1>Devices</h1><p class="sub">Every PC signed in to AssetHawk. Sign one out and it has to sign in again (its copy of the list stays on it).</p>
+      <div class="card"><table><tr><th>Device</th><th>Person</th><th>App</th><th>Last seen</th><th></th></tr>${d.map(x => `<tr><td><b>${esc(x.name)}</b> <span class="muted small">${esc(x.platform)}</span></td><td>${esc(x.username)}</td><td>${esc(x.version)}</td><td class="muted">${when(x.lastSeen)}</td><td style="text-align:right"><button class="b d" data-so="${x.id}">Sign out</button></td></tr>`).join("") || `<tr><td colspan="5" class="muted">No devices yet.</td></tr>`}</table></div>`;
+    m.querySelectorAll("[data-so]").forEach(b => b.onclick = async () => { await api("DELETE", `/admin/api/devices/${b.dataset.so}`); render(); });
+  }
+  if (page === "activity") {
+    const a = await api("GET", "/admin/api/activity");
+    m.innerHTML = `<h1>Activity</h1><p class="sub">Sign-ins, syncs and changes made in this panel.</p><div class="card"><table><tr><th>When</th><th>Who</th><th>What</th></tr>${a.map(x => `<tr><td class="muted">${when(x.at)}</td><td>${esc(x.username ?? "")}</td><td>${esc(x.detail)}</td></tr>`).join("")}</table></div>`;
+  }
+  if (page === "logs") {
+    const l = await api("GET", "/admin/api/logs");
+    m.innerHTML = `<h1>Logs</h1><p class="sub">The server's recent messages, newest first.</p><div class="card log">${l.map(x => `${new Date(x.at).toLocaleTimeString()}  ${esc(x.level.padEnd(11))} ${esc(x.text)}`).join("\n") || "Nothing yet."}</div>`;
+  }
+  if (page === "server") {
+    status = await api("GET", "/admin/api/status");
+    m.innerHTML = `<h1>Server</h1><p class="sub">AssetHawk Server ${esc(status.version)} · ${esc(status.howItRuns)}</p>
+      <div class="card"><h2>Syncing</h2><p>${status.running ? "PCs are syncing." : "Syncing is paused. AssetHawk keeps working with the list it has and catches up when you start it again."}</p>
+        <button class="b ${status.running ? "" : "p"}" id="run">${status.running ? "Pause syncing" : "Start syncing"}</button></div>
+      <div class="card"><h2>Backup</h2><p>Download a copy of everything on this server (accounts and the asset list, with recovery keys still encrypted). To restore, stop the server and put the file in the data folder as <code>assethawk.db</code>.</p><a href="/admin/api/backup"><button class="b">Download backup</button></a></div>
+      <div class="card"><h2>Settings that need a restart</h2><p class="small">Set these as environment variables or in appsettings.json next to the program: <code>AH_PORT</code> (now ${status.port}), <code>AH_DATA</code>, <code>AH_HTTPS_PORT</code> with <code>AH_HTTPS_CERT</code> and <code>AH_HTTPS_CERT_PASSWORD</code>.</p></div>`;
+    $("#run").onclick = async () => { await api("POST", "/admin/api/running", { running: !status.running }); render(); };
+  }
+}
+start().catch(e => $("#root").innerHTML = `<div class="center card err">${esc(e.message)}</div>`);
+</script>
+</body>
+</html>

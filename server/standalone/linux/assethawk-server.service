@@ -1,0 +1,22 @@
+[Unit]
+Description=AssetHawk Server (shared asset list for AssetHawk)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=assethawk
+Group=assethawk
+WorkingDirectory=/opt/assethawk-server
+ExecStart=/opt/assethawk-server/AssetHawkServer
+Environment=AH_DATA=/var/lib/assethawk-server
+Environment=AH_PORT=8594
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/assethawk-server
+
+[Install]
+WantedBy=multi-user.target

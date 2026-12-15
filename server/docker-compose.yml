@@ -1,0 +1,15 @@
+# AssetHawk Server with Docker Compose:  docker compose up -d   then open http://<this machine>:8594
+services:
+  assethawk:
+    image: ghcr.io/adamglassner/assethawk-server:latest
+    container_name: assethawk-server
+    restart: unless-stopped
+    ports:
+      - "8594:8594"
+    volumes:
+      - ./assethawk-data:/data
+    environment:
+      # Optional: create the first admin here instead of on the web panel's setup page
+      # AH_ADMIN_USERNAME: admin
+      # AH_ADMIN_PASSWORD: change-me-please
+      TZ: America/New_York
