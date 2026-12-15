@@ -122,6 +122,7 @@ public static class SelfTest
         await Check("CSV export and import round trip", () =>
         {
             var tricky = new Asset { FirstName = "Zoë", LastName = "O'Neil, Jr.", Email = "zoe@example.com", Type = AssetTypes.Laptop, Manufacturer = "Lenovo", Model = "ThinkPad \"X1\" Carbon", Serial = "PF-1", Ram = "32 GB", Cpu = "Intel Core Ultra 7", Graphics = "Intel Arc", Ssd = "1 TB", AssetTag = "=HYPERLINK(1)" };
+            tricky.Normalize();
             var list = AssetStore.Assets.Append(tricky).ToList();
             string csv = CsvAssets.Export(list, includeKeys: true);
             Expect(csv.Contains("'=HYPERLINK(1)"), "formula not guarded");
@@ -214,7 +215,8 @@ public static class SelfTest
             Expect(back.RecoveryKey == key && !back.RecoveryKeyUnreadable, "the key didn't come back");
             Expect(back.Clone().RecoveryKey == key, "copying an asset lost the key");
 
-            var foreign = System.Text.Json.JsonSerializer.Deserialize<Asset>(json.Replace(a.RecoveryKeyProtected, "dpapi:AAAA"))!;
+            // As if saved by another Windows account (JSON escapes + in base64, so set it directly)
+            var foreign = new Asset { Type = AssetTypes.Laptop, Model = "X", Encryption = Encryptions.BitLocker, RecoveryKeyProtected = "dpapi:AAAA" };
             Expect(foreign.RecoveryKeyUnreadable && foreign.HasRecoveryKey && foreign.RecoveryKey == "", "a key from another account should be unreadable");
             foreign.Normalize();
             Expect(System.Text.Json.JsonSerializer.Serialize(foreign).Contains("dpapi:AAAA"), "an unreadable key was dropped on save");
