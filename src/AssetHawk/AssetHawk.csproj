@@ -14,7 +14,7 @@
     <Authors>Bytehawk Studio</Authors>
     <Description>AssetHawk: a lightweight asset manager that keeps track of who has which laptop, desktop, phone or other device.</Description>
     <!-- Releasing: change this and push to main. CI builds, tests and publishes GitHub Release v<Version>. -->
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Copyright>© 2026 Bytehawk Studio</Copyright>
     <!-- Lets the project at least restore/compile on non-Windows machines; the app itself is Windows-only. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>

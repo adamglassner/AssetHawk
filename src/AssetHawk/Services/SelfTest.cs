@@ -230,6 +230,37 @@ public static class SelfTest
             Expect(AssetStore.Assets.Any(x => x.RecoveryKey.Length > 0), "sample keys missing");
         });
 
+        await Check("master password: set, lock, unlock, change, remove", () =>
+        {
+            string key = "512836-104566-633028-271909-490017-112475-638044-219802";
+            var a = AssetStore.Assets.First(x => x.RecoveryKey == key);
+            Expect(SetMasterPasswordDialog.Check("short", "short") != null, "short password accepted");
+            Expect(SetMasterPasswordDialog.Check("long enough pw", "long enough pX") != null, "mismatch accepted");
+            Expect(SetMasterPasswordDialog.Check("long enough pw", "long enough pw") == null, "good password refused");
+
+            AssetStore.SetMasterPassword("correct horse battery", remember: false);
+            Expect(KeyProtector.HasMasterPassword && !KeyProtector.IsLocked, "not set up");
+            Expect(KeyProtector.IsMasterBlob(a.RecoveryKeyProtected), "key not moved to the master password");
+            string json = System.Text.Json.JsonSerializer.Serialize(a);
+            Expect(!json.Contains("512836"), "plain key in JSON");
+
+            AssetStore.Lock();
+            Expect(KeyProtector.IsLocked && a.RecoveryKeyLocked && a.RecoveryKey == "" && a.HasRecoveryKey, "lock didn't hide the key");
+            var copy = System.Text.Json.JsonSerializer.Deserialize<Asset>(json)!;
+            Expect(copy.RecoveryKeyLocked, "a saved key should load locked");
+            Expect(!AssetStore.Unlock("wrong password here", false) && KeyProtector.IsLocked, "wrong password unlocked");
+            Expect(AssetStore.Unlock("correct horse battery", false) && a.RecoveryKey == key, "right password didn't unlock");
+            Expect(copy.Reopen() == false && copy.RecoveryKey == key, "a loaded key didn't open after unlocking");
+
+            AssetStore.ChangeMasterPassword("new master password 2", remember: false);
+            AssetStore.Lock();
+            Expect(!AssetStore.Unlock("correct horse battery", false), "old password still works");
+            Expect(AssetStore.Unlock("new master password 2", false) && a.RecoveryKey == key, "new password doesn't work");
+
+            AssetStore.RemoveMasterPassword();
+            Expect(!KeyProtector.HasMasterPassword && KeyProtector.IsDpapiBlob(a.RecoveryKeyProtected) && a.RecoveryKey == key, "remove didn't go back to DPAPI");
+        });
+
         await Check("import skips serials already saved", () =>
         {
             var existing = AssetStore.Assets.First(x => x.Serial.Length > 0);
@@ -337,6 +368,20 @@ public static class SelfTest
             window.GoTo("assets", force: true);
             await Idle();
             AssetsView.PresetFilter("all");
+        });
+
+        await Check("settings with a master password (locked and unlocked)", async () =>
+        {
+            AssetStore.SetMasterPassword("settings test pw 1", remember: false);
+            window.GoTo("settings", force: true);
+            await Idle();
+            AssetStore.Lock();
+            window.GoTo("settings", force: true);
+            await Idle();
+            window.GoTo("assets", force: true);
+            await Idle();
+            Expect(AssetStore.Unlock("settings test pw 1", false), "unlock");
+            AssetStore.RemoveMasterPassword();
         });
 
         await Check("changes refresh the open page", async () =>

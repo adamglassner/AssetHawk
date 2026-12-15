@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 — December 2026
+
+- **Master password** for recovery keys (Settings → Recovery key protection): set, change or remove it. With a master password, keys are encrypted with it (PBKDF2-SHA256 + AES-256 + HMAC), so other admins and other PCs can read them with the password. Keys stay locked until it's entered; "Remember on this PC" unlocks automatically for your Windows account. Lock and unlock from the sidebar too.
+- Keys saved by this Windows account before the master password existed move over to it automatically.
+
 ## 1.1.0 — December 2026
 
 - **Status** for every asset: In use, Deployed, In stock, On hold, In repair, Retired and Lost or stolen, plus your own statuses ("+ New status…" in the editor, or Settings → Statuses, where you can also rename and remove them). Custom statuses are saved with the asset list.

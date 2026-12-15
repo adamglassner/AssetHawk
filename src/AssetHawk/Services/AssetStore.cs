@@ -15,6 +15,8 @@ public static class AssetStore
         public int Version { get; set; } = 2;
         /// <summary>Your own statuses (besides the built-in ones), in the order they were added.</summary>
         public List<string> CustomStatuses { get; set; } = [];
+        /// <summary>Set when recovery keys are protected by a master password (null: DPAPI for the Windows account).</summary>
+        public VaultInfo? Vault { get; set; }
         public List<Asset> Assets { get; set; } = [];
     }
 
@@ -40,6 +42,7 @@ public static class AssetStore
         Problem = null;
         _assets = [];
         AssetStatuses.Custom = [];
+        KeyProtector.SetVault(null);
         string file = DataFile;
         try
         {
@@ -48,6 +51,7 @@ public static class AssetStore
                 var model = JsonSerializer.Deserialize<FileModel>(File.ReadAllText(file), Json);
                 _assets = model?.Assets ?? [];
                 AssetStatuses.Custom = model?.CustomStatuses ?? [];
+                KeyProtector.SetVault(model?.Vault);
             }
         }
         catch (Exception ex)
@@ -62,11 +66,15 @@ public static class AssetStore
                     var model = JsonSerializer.Deserialize<FileModel>(File.ReadAllText(bak), Json);
                     _assets = model?.Assets ?? [];
                     AssetStatuses.Custom = model?.CustomStatuses ?? [];
+                    KeyProtector.SetVault(model?.Vault);
                 }
             }
             catch { /* nothing more to try */ }
         }
         foreach (var a in _assets) { a.Normalize(); RememberStatus(a.Status); }
+        // "Remember on this PC"
+        if (KeyProtector.Vault is { } vault && vault.Salt == App.Settings.VaultSalt && KeyProtector.UnlockWithKey(KeyProtector.RecallKey(App.Settings.VaultKey)))
+            ReopenAll(save: !_inMemory);
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
@@ -74,6 +82,7 @@ public static class AssetStore
     public static void LoadSampleInMemory()
     {
         _inMemory = true;
+        KeyProtector.SetVault(null);
         AssetStatuses.Custom = ["Loaner"];
         _assets = SampleAssets.Create();
         Changed?.Invoke(null, EventArgs.Empty);
@@ -174,6 +183,89 @@ public static class AssetStore
         Save();
     }
 
+    // ----- Master password for recovery keys -----
+
+    /// <summary>Keys that can't be read with what's unlocked now (another Windows account's DPAPI keys, or locked).</summary>
+    public static int UnreadableKeys => _assets.Count(a => a.RecoveryKeyUnreadable);
+
+    private static void ReopenAll(bool save)
+    {
+        bool changed = false;
+        foreach (var a in _assets) changed |= a.Reopen();
+        if (changed && save) Save();
+    }
+
+    private static void Remember(bool remember)
+    {
+        if (remember && KeyProtector.CurrentKey is { } key && KeyProtector.Vault is { } vault)
+        {
+            App.Settings.VaultSalt = vault.Salt;
+            App.Settings.VaultKey = KeyProtector.RememberKey(key);
+        }
+        else
+        {
+            App.Settings.VaultSalt = App.Settings.VaultKey = null;
+        }
+        App.Settings.Save();
+    }
+
+    public static bool IsRemembered => KeyProtector.Vault is { } v && v.Salt == App.Settings.VaultSalt && App.Settings.VaultKey != null;
+
+    /// <summary>Turns on the master password: every readable key is encrypted with it.</summary>
+    public static void SetMasterPassword(string password, bool remember)
+    {
+        foreach (var a in _assets) a.RecoveryKeyProtected.ToString(); // make sure every key has its current blob
+        KeyProtector.CreateVault(password);
+        foreach (var a in _assets) a.Reprotect();
+        Remember(remember);
+        Save();
+    }
+
+    /// <summary>Checks the password and reads the keys. False when it's wrong.</summary>
+    public static bool Unlock(string password, bool remember)
+    {
+        if (!KeyProtector.Unlock(password)) return false;
+        Unlocked(remember);
+        return true;
+    }
+
+    /// <summary>After <see cref="KeyProtector.Unlock"/> succeeded: read the keys (and remember the key if asked).</summary>
+    public static void Unlocked(bool remember)
+    {
+        Remember(remember);
+        ReopenAll(save: true);
+        Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    public static void Lock()
+    {
+        foreach (var a in _assets) a.RecoveryKeyProtected.ToString(); // seal any key typed this session first
+        KeyProtector.Lock();
+        foreach (var a in _assets) a.Relock();
+        Remember(false);
+        Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    /// <summary>New master password (must be unlocked): every key is encrypted again with it.</summary>
+    public static void ChangeMasterPassword(string password, bool remember)
+    {
+        if (KeyProtector.IsLocked) throw new InvalidOperationException("Unlock the recovery keys first.");
+        KeyProtector.CreateVault(password);
+        foreach (var a in _assets) a.Reprotect();
+        Remember(remember);
+        Save();
+    }
+
+    /// <summary>Back to keys encrypted for this Windows account (must be unlocked).</summary>
+    public static void RemoveMasterPassword()
+    {
+        if (KeyProtector.IsLocked) throw new InvalidOperationException("Unlock the recovery keys first.");
+        KeyProtector.RemoveVault();
+        foreach (var a in _assets) a.Reprotect();
+        Remember(false);
+        Save();
+    }
+
     public static int CountWithStatus(string status) => _assets.Count(a => a.Status.Equals(status, StringComparison.OrdinalIgnoreCase));
 
     public static void Delete(Asset asset)
@@ -191,7 +283,7 @@ public static class AssetStore
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 string tmp = file + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(new FileModel { CustomStatuses = AssetStatuses.Custom, Assets = _assets }, Json));
+                File.WriteAllText(tmp, JsonSerializer.Serialize(new FileModel { CustomStatuses = AssetStatuses.Custom, Vault = KeyProtector.Vault, Assets = _assets }, Json));
                 if (File.Exists(file)) File.Replace(tmp, file, file + ".bak", ignoreMetadataErrors: true);
                 else File.Move(tmp, file);
                 Problem = null;

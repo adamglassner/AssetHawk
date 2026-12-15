@@ -118,8 +118,32 @@ public partial class MainWindow : Window
 
     private void OnAssetsChanged(object? sender, EventArgs e) => UpdateStorageCard();
 
+    private void UpdateKeysButton()
+    {
+        KeysButton.Visibility = KeyProtector.HasMasterPassword ? Visibility.Visible : Visibility.Collapsed;
+        bool locked = KeyProtector.IsLocked;
+        KeysGlyph.Text = locked ? Ic.Lock : Ic.Unlock;
+        KeysLabel.Text = locked ? "Unlock keys" : "Lock keys";
+        KeysButton.ToolTip = locked ? "Recovery keys are locked. Enter the master password to read them." : "Recovery keys are unlocked. Click to lock them.";
+    }
+
+    private void Keys_Click(object sender, RoutedEventArgs e)
+    {
+        if (KeyProtector.IsLocked)
+        {
+            if (KeyVaultUi.EnsureUnlocked()) Toaster.Show("Recovery keys unlocked.");
+        }
+        else
+        {
+            AssetStore.Lock();
+            Toaster.Show("Recovery keys locked.");
+        }
+        if (CurrentPage is SettingsView) GoTo("settings", force: true);
+    }
+
     private void UpdateStorageCard()
     {
+        UpdateKeysButton();
         int n = AssetStore.Assets.Count;
         StorageDetail.Text = $"{n} {(n == 1 ? "asset" : "assets")} · {Path.GetFileName(AssetStore.DataFile)}";
         StorageDetail.ToolTip = AssetStore.DataFile;

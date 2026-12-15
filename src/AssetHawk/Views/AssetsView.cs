@@ -260,8 +260,11 @@ public sealed class AssetsView : UserControl
         Add(Ic.Copy, "Copy serial", () => { if (Ui.Copy(a.Serial)) Toaster.Show($"Copied {a.Serial}."); }, a.Serial.Length > 0);
         Add(Ic.Key, "Copy recovery key", () =>
         {
-            if (Ui.Copy(a.RecoveryKey)) Toaster.Show("Recovery key copied. Paste it, then copy something else so it doesn't stay on the clipboard.");
-        }, a.RecoveryKey.Length > 0);
+            if (!KeyVaultUi.EnsureUnlocked()) return;
+            var current = AssetStore.Find(a.Id) ?? a;
+            if (current.RecoveryKey.Length == 0) { Toaster.Show("This key was saved by another Windows account and can't be read here."); return; }
+            if (Ui.Copy(current.RecoveryKey)) Toaster.Show("Recovery key copied. Paste it, then copy something else so it doesn't stay on the clipboard.");
+        }, a.HasRecoveryKey);
         Add(Ic.Mail, "Copy email", () => { if (Ui.Copy(a.Email)) Toaster.Show($"Copied {a.Email}."); }, a.Email.Length > 0);
         Add(Ic.Mail, "Email " + (a.FirstName.Length > 0 ? a.FirstName : "this person"), () => Open("mailto:" + a.Email), a.Email.Length > 0);
         menu.Items.Add(new Separator());

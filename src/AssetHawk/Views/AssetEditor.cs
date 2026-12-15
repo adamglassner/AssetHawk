@@ -32,6 +32,8 @@ public sealed class AssetEditor : DialogShell
     private readonly StackPanel _keyPanel = new();
     private FrameworkElement? _keyIdField;
     private bool _keyEdited, _syncingKey;
+    private StackPanel? _keyField;
+    private Button? _unlockButton;
 
     /// <summary>The saved asset (a copy of the one passed in, with the changes).</summary>
     public Asset Result => _asset;
@@ -118,6 +120,7 @@ public sealed class AssetEditor : DialogShell
         var eye = SmallButton(Ic.Eye, "Show the key");
         eye.Click += (_, _) =>
         {
+            if (!UnlockIfNeeded()) return;
             bool show = _keyShown.Visibility != Visibility.Visible;
             _keyShown.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             _keyHidden.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
@@ -127,14 +130,24 @@ public sealed class AssetEditor : DialogShell
         var copy = SmallButton(Ic.Copy, "Copy the key");
         copy.Click += (_, _) =>
         {
+            if (!UnlockIfNeeded()) return;
             if (_keyHidden.Password.Length > 0 && Ui.Copy(_keyHidden.Password)) Toaster.Show("Recovery key copied. Paste it, then copy something else so it doesn't stay on the clipboard.");
         };
         keyBox.Children.Add(eye.At(1));
         keyBox.Children.Add(copy.At(2));
-        string keyHint = _asset.RecoveryKeyUnreadable
-            ? "A key is saved, but it was saved by another Windows account or PC, so it can't be shown here. Type a new key to replace it, or leave this empty to keep it."
-            : "";
-        _keyPanel.Children.Add(Field("Recovery key", keyBox, hint: keyHint.Length > 0 ? keyHint : null));
+        string keyHint = _asset.RecoveryKeyLocked
+            ? "A key is saved and locked with the master password. Click the eye or Unlock to see it."
+            : _asset.RecoveryKeyUnreadable
+                ? "A key is saved, but it was saved by another Windows account or PC, so it can't be shown here. Type a new key to replace it, or leave this empty to keep it."
+                : "";
+        _keyPanel.Children.Add(Field("Recovery key", keyBox, hint: keyHint.Length > 0 ? keyHint : null).Also(f => _keyField = f));
+        if (_asset.RecoveryKeyLocked)
+        {
+            _unlockButton = Ui.MakeButton(Ic.Unlock, "Unlock…", false, () => UnlockIfNeeded());
+            _unlockButton.Margin = new Thickness(6, 0, 0, 0);
+            keyBox.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            keyBox.Children.Add(_unlockButton.At(3));
+        }
         _keyId.Text = _asset.RecoveryKeyId;
         _keyIdField = Field("Recovery key ID", _keyId, hint: "BitLocker shows this on the recovery screen (the first 8 characters are enough).");
         _keyPanel.Children.Add(_keyIdField);
@@ -201,6 +214,21 @@ public sealed class AssetEditor : DialogShell
         b.SetResourceReference(ForegroundProperty, "Brush.TextMuted");
         System.Windows.Automation.AutomationProperties.SetName(b, tip);
         return b;
+    }
+
+    /// <summary>Asks for the master password when this asset's key is locked, then shows it. False when it stays locked.</summary>
+    private bool UnlockIfNeeded()
+    {
+        if (!_asset.RecoveryKeyLocked || _keyEdited) return true;
+        if (!KeyVaultUi.EnsureUnlocked()) return false;
+        _asset.Reopen();
+        _syncingKey = true;
+        _keyHidden.Password = _asset.RecoveryKey;
+        _keyShown.Text = _asset.RecoveryKey;
+        _syncingKey = false;
+        if (_unlockButton != null) _unlockButton.Visibility = Visibility.Collapsed;
+        if (_keyField != null && _keyField.Children.Count > 2) _keyField.Children.RemoveAt(2); // the "locked" hint
+        return true;
     }
 
     private string CurrentStatus()
@@ -300,7 +328,9 @@ public sealed class AssetEditor : DialogShell
         a.Status = status;
         a.Encryption = CurrentEncryption();
         a.RecoveryKeyId = _keyId.Text;
-        // An unreadable key (saved by another account) is kept unless a new one is typed.
+        if (_keyEdited && _keyHidden.Password.Length > 0 && KeyProtector.IsLocked && !KeyVaultUi.EnsureUnlocked())
+            return "Unlock the recovery keys with the master password to save a new key.";
+        // An unreadable key (saved by another account, or locked) is kept unless a new one is typed.
         if (_keyEdited || !a.RecoveryKeyUnreadable) a.RecoveryKey = _keyHidden.Password;
         a.Normalize();
         if (Validate(a) is string error) return error;

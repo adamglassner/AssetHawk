@@ -57,6 +57,7 @@ public sealed class ImportExportView : UserControl
     public static void ExportAll(bool includeKeys)
     {
         if (AssetStore.Assets.Count == 0) { Toaster.Show("There's nothing to export yet."); return; }
+        if (includeKeys && AssetStore.Assets.Any(a => a.RecoveryKeyLocked) && !KeyVaultUi.EnsureUnlocked()) return;
         int keyCount = AssetStore.Assets.Count(a => a.RecoveryKey.Length > 0);
         if (includeKeys && keyCount > 0 && !Prompts.Confirm("Export recovery keys?",
                 $"The CSV will contain {keyCount} recovery {(keyCount == 1 ? "key" : "keys")} in plain text. Anyone with the file can unlock those drives, so keep it somewhere safe and delete it when you're done.",
@@ -128,6 +129,11 @@ public sealed class ImportExportView : UserControl
         if (dupes > 0) message += $"\n\n{dupes} {(dupes == 1 ? "row is" : "rows are")} skipped because the serial number is already in AssetHawk.";
         if (result.UnknownColumns.Count > 0) message += $"\n\nThese columns aren't used: {string.Join(", ", result.UnknownColumns)}.";
         if (!Prompts.Confirm("Import assets?", message, "Import", danger: false)) return;
+        if (fresh.Any(a => a.RecoveryKey.Length > 0) && KeyProtector.IsLocked && !KeyVaultUi.EnsureUnlocked())
+        {
+            Prompts.Info("Recovery keys are locked", "This file has recovery keys. Unlock them with the master password, then import again.", Ic.Lock);
+            return;
+        }
         AssetStore.AddRange(fresh);
         Toaster.Show($"Imported {fresh.Count} {(fresh.Count == 1 ? "asset" : "assets")}.");
         MainWindow.Instance?.GoTo("assets", force: true);

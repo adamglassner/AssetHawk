@@ -71,6 +71,42 @@ public sealed class Asset
     [JsonIgnore]
     public bool HasRecoveryKey => _recoveryKey.Length > 0 || !_recoveryKeyReadable;
 
+    /// <summary>True when the key is protected by the master password and that hasn't been entered yet.</summary>
+    [JsonIgnore]
+    public bool RecoveryKeyLocked => !_recoveryKeyReadable && KeyProtector.IsLocked && KeyProtector.IsMasterBlob(_recoveryKeyBlob);
+
+    /// <summary>Encrypt the key again the current way on the next save (after the master password is set, changed or removed).</summary>
+    internal void Reprotect()
+    {
+        if (_recoveryKeyReadable) _recoveryKeyBlob = null;
+    }
+
+    /// <summary>After unlocking: read a key that couldn't be read before. A readable key that still uses DPAPI moves to the master password.</summary>
+    internal bool Reopen()
+    {
+        if (!_recoveryKeyReadable && !string.IsNullOrEmpty(_recoveryKeyBlob))
+        {
+            var (ok, plain) = KeyProtector.TryUnprotect(_recoveryKeyBlob);
+            if (ok) { _recoveryKey = plain; _recoveryKeyReadable = true; }
+        }
+        if (_recoveryKeyReadable && KeyProtector.HasMasterPassword && KeyProtector.IsDpapiBlob(_recoveryKeyBlob))
+        {
+            _recoveryKeyBlob = null;
+            return true; // changed: needs saving
+        }
+        return false;
+    }
+
+    /// <summary>After locking: forget the plain key of master-password keys.</summary>
+    internal void Relock()
+    {
+        if (_recoveryKeyReadable && _recoveryKey.Length > 0 && KeyProtector.IsMasterBlob(_recoveryKeyBlob))
+        {
+            _recoveryKey = "";
+            _recoveryKeyReadable = false;
+        }
+    }
+
     public DateTime Created { get; set; } = DateTime.Now;
     public DateTime Updated { get; set; } = DateTime.Now;
 

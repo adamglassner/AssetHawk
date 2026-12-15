@@ -21,6 +21,11 @@ public sealed class AppSettings
     /// <summary>Assets page: "name", "type", "updated" or "serial".</summary>
     public string SortBy { get; set; } = "name";
 
+    /// <summary>"Remember on this PC" for the master password: the unlocked key (DPAPI-protected for this Windows account)
+    /// and the salt of the asset list it belongs to.</summary>
+    public string? VaultSalt { get; set; }
+    public string? VaultKey { get; set; }
+
     // Window position and size, restored on the next start.
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }

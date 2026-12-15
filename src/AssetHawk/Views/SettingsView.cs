@@ -24,6 +24,9 @@ public sealed class SettingsView : UserControl
         // ----- Statuses -----
         root.Children.Add(Ui.Card(StatusesCard()).Also(c => c.Margin = new Thickness(0, 0, 0, 16)));
 
+        // ----- Recovery keys -----
+        root.Children.Add(Ui.Card(KeysCard()).Also(c => c.Margin = new Thickness(0, 0, 0, 16)));
+
         // ----- Data -----
         var data = new StackPanel();
         data.Children.Add(Ui.CardHeader(Ic.Database, "Your asset list"));
@@ -98,6 +101,64 @@ public sealed class SettingsView : UserControl
     }
 
     private static void Reopen() => MainWindow.Instance?.GoTo("settings", force: true);
+
+    private static StackPanel KeysCard()
+    {
+        var panel = new StackPanel();
+        bool master = KeyProtector.HasMasterPassword, locked = KeyProtector.IsLocked;
+        var badge = !master ? Ui.Badge("This Windows account", "Brush.Accent", "Brush.AccentSoft", Ic.Person)
+            : locked ? Ui.Badge("Locked", "Brush.Warn", "Brush.WarnSoft", Ic.Lock)
+            : Ui.Badge(AssetStore.IsRemembered ? "Unlocked · remembered on this PC" : "Unlocked", "Brush.Positive", "Brush.PositiveSoft", Ic.Unlock);
+        panel.Children.Add(Ui.CardHeader(Ic.ShieldLock, "Recovery key protection", badge));
+        panel.Children.Add(Ui.Wrap(!master
+            ? "BitLocker and FileVault recovery keys are encrypted for your Windows account, so only you, on this PC, can read them. " +
+              "Set a master password if other admins open this asset list too, or you use it on more than one PC: then anyone with the password can read the keys, on any PC."
+            : "Recovery keys are encrypted with a master password. Anyone who has it can read them on any PC; without it they stay hidden. AssetHawk asks for it the first time you open a key.",
+            muted: true, lineHeight: 20));
+
+        int unreadable = AssetStore.Assets.Count(a => a.RecoveryKeyUnreadable && !a.RecoveryKeyLocked);
+        if (unreadable > 0)
+            panel.Children.Add(Ui.Wrap($"{unreadable} {(unreadable == 1 ? "key was" : "keys were")} saved by another Windows account or PC and can't be read here. " +
+                                       "Open AssetHawk as that account and unlock with the master password there to move them over, or type the keys again.", size: 12)
+                .Also(t => { t.Margin = new Thickness(0, 10, 0, 0); t.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Warn"); }));
+
+        var buttons = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
+        void Add(Button b) { if (buttons.Children.Count > 0) b.Margin = new Thickness(10, 0, 0, 0); buttons.Children.Add(b); }
+        if (!master)
+        {
+            Add(Ui.MakeButton(Ic.Key, "Set master password…", true, () =>
+            {
+                if (new SetMasterPasswordDialog(change: false).ShowDialog() == true)
+                {
+                    Toaster.Show("Master password set. Recovery keys are now encrypted with it.");
+                    Reopen();
+                }
+            }));
+        }
+        else if (locked)
+        {
+            Add(Ui.MakeButton(Ic.Unlock, "Unlock…", true, () => { if (KeyVaultUi.EnsureUnlocked()) { Toaster.Show("Recovery keys unlocked."); Reopen(); } }));
+        }
+        else
+        {
+            Add(Ui.MakeButton(Ic.Lock, "Lock now", true, () => { AssetStore.Lock(); Toaster.Show("Recovery keys locked."); Reopen(); }));
+            Add(Ui.MakeButton(Ic.Key, "Change master password…", false, () =>
+            {
+                if (new SetMasterPasswordDialog(change: true).ShowDialog() == true) { Toaster.Show("Master password changed."); Reopen(); }
+            }));
+            Add(Ui.MakeButton(Ic.Delete, "Remove master password…", false, () =>
+            {
+                if (!Prompts.Confirm("Remove the master password?",
+                        "Recovery keys will be encrypted for your Windows account instead, so only you, on this PC, can read them. Other admins and PCs won't be able to open them any more.",
+                        "Remove password")) return;
+                AssetStore.RemoveMasterPassword();
+                Toaster.Show("Master password removed. Keys are encrypted for your Windows account.");
+                Reopen();
+            }));
+        }
+        panel.Children.Add(buttons);
+        return panel;
+    }
 
     private static StackPanel StatusesCard()
     {

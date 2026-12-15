@@ -57,6 +57,12 @@
                                        Foreground="{DynamicResource Brush.SidebarMuted}" />
                         </StackPanel>
                     </Border>
+                    <Button x:Name="KeysButton" Style="{StaticResource SidebarButton}" Click="Keys_Click" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="KeysGlyph" Style="{StaticResource Icon}" FontSize="16" Width="30" />
+                            <TextBlock x:Name="KeysLabel" FontSize="14" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="ThemeButton" Style="{StaticResource SidebarButton}" Click="Theme_Click">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="ThemeGlyph" Style="{StaticResource Icon}" FontSize="16" Width="30" />
